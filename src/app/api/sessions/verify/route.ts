@@ -1,0 +1,110 @@
+import { NextResponse } from "next/server";
+import { getQuestionById } from "@/data/helpers";
+import { COINS_PER_CORRECT, XP_PER_CORRECT } from "@/lib/economy";
+import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
+import { extractClientIp, hashClientIp, verifySessionToken } from "@/lib/security";
+import { verifySessionSchema } from "@/lib/validation";
+
+const VERIFY_LIMIT_PER_MIN = 30;
+const MIN_HUMAN_ANSWER_MS = 250;
+
+export async function POST(request: Request) {
+  const ipHash = hashClientIp(extractClientIp(request));
+  const limit = await checkRateLimit(`session:verify:${ipHash}`, VERIFY_LIMIT_PER_MIN, 60);
+
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "rate_limited", message: "تم تجاوز الحد المسموح به مؤقتاً." },
+      { status: 429, headers: rateLimitHeaders(limit, VERIFY_LIMIT_PER_MIN) }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+  }
+
+  const parsed = verifySessionSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "validation_error", issues: parsed.error.issues },
+      { status: 400 }
+    );
+  }
+
+  const verified = verifySessionToken(parsed.data.token);
+  if (!verified.valid) {
+    return NextResponse.json(
+      { error: "invalid_session", reason: verified.reason },
+      { status: 401 }
+    );
+  }
+
+  const allowedIds = new Set(verified.payload.qids);
+  const seenInSubmission = new Set<string>();
+  let correctCount = 0;
+  let flaggedFastAnswers = 0;
+
+  const breakdown = parsed.data.answers.map((entry) => {
+    if (!allowedIds.has(entry.questionId) || seenInSubmission.has(entry.questionId)) {
+      return {
+        questionId: entry.questionId,
+        accepted: false,
+        isCorrect: false,
+      };
+    }
+    seenInSubmission.add(entry.questionId);
+
+    const question = getQuestionById(entry.questionId);
+    if (!question) {
+      return {
+        questionId: entry.questionId,
+        accepted: false,
+        isCorrect: false,
+      };
+    }
+
+    if (entry.selectedIndex !== null && entry.elapsedMs < MIN_HUMAN_ANSWER_MS) {
+      flaggedFastAnswers += 1;
+    }
+
+    const isCorrect = entry.selectedIndex === question.correctIndex;
+    if (isCorrect) correctCount += 1;
+
+    return {
+      questionId: question.id,
+      accepted: true,
+      isCorrect,
+      correctIndex: question.correctIndex,
+      explanation: question.explanation,
+    };
+  });
+
+  const total = verified.payload.qids.length;
+  const scorePct = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+
+  return NextResponse.json(
+    {
+      sessionId: verified.payload.sid,
+      verified: true,
+      mode: verified.payload.mode,
+      total,
+      correctCount,
+      wrongCount: Math.max(0, total - correctCount),
+      scorePct,
+      coinsEarned: correctCount * COINS_PER_CORRECT,
+      xpEarned: correctCount * XP_PER_CORRECT,
+      suspiciousTiming: flaggedFastAnswers >= Math.max(2, Math.ceil(total / 2)),
+      breakdown,
+    },
+    {
+      status: 200,
+      headers: {
+        ...rateLimitHeaders(limit, VERIFY_LIMIT_PER_MIN),
+        "Cache-Control": "no-store",
+      },
+    }
+  );
+}

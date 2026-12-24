@@ -1,0 +1,55 @@
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import { QUESTIONS } from "@/data/questions";
+import { toPublicQuestion } from "@/data/helpers";
+import { VALID_CATEGORY_IDS } from "@/lib/categories";
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ category: string }> }
+) {
+  const { category } = await context.params;
+  const normalized = category.toLowerCase();
+
+  if (normalized !== "all" && !VALID_CATEGORY_IDS.has(normalized)) {
+    return NextResponse.json({ error: "category_not_found" }, { status: 404 });
+  }
+
+  const url = new URL(request.url);
+  // Competitive mode can pass ?mode=public to strip correctIndex & explanation from edge payload
+  const stripAnswers = url.searchParams.get("mode") === "public";
+
+  const filtered =
+    normalized === "all"
+      ? QUESTIONS
+      : QUESTIONS.filter((q) => q.category === normalized);
+
+  const payload = {
+    category: normalized,
+    version: "1",
+    count: filtered.length,
+    questions: stripAnswers ? filtered.map(toPublicQuestion) : filtered,
+  };
+
+  const body = JSON.stringify(payload);
+  const etag = `"${crypto.createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
+
+  if (request.headers.get("if-none-match") === etag) {
+    return new NextResponse(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+      },
+    });
+  }
+
+  return new NextResponse(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ETag: etag,
+      "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+    },
+  });
+}
