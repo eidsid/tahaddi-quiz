@@ -1,0 +1,45 @@
+name: اقتراح أسئلة جديدة أو تصحيح سؤال
+description: إضافة دفعة أسئلة جديدة أو الإبلاغ عن معلومة تحتاج مراجعة
+labels: ["content"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: التصنيف
+      options:
+        - ثقافة عامة
+        - جغرافيا
+        - علوم وفضاء
+        - تاريخ
+        - عالم الحيوان
+        - رياضة
+        - لغة وأدب
+        - ثقافة إسلامية
+        - تكنولوجيا
+    validations:
+      required: true
+  - type: dropdown
+    id: difficulty
+    attributes:
+      label: الصعوبة
+      options:
+        - سهل
+        - متوسط
+        - صعب
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: السؤال، الاختيارات الأربعة، الإجابة الصحيحة، والشرح
+      placeholder: |
+        السؤال: ...
+        أ) ...
+        ب) ...
+        ج) ...
+        د) ...
+        الإجابة الصحيحة: ...
+        الشرح المختصر: ...
+        المصدر الموثوق (إن وجد): ...
+    validations:
+      required: true

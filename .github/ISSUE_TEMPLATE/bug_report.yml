@@ -1,0 +1,28 @@
+name: إبلاغ عن خطأ (Bug Report)
+description: الإبلاغ عن مشكلة تقنية أو بصرية في منصة تحدي
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: وصف المشكلة
+      placeholder: اشرح ما حدث بالضبط وما كنت تتوقع حدوثه...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: خطوات إعادة إنتاج المشكلة
+      placeholder: |
+        1. افتح الصفحة...
+        2. اضغط على...
+        3. لاحظ ظهور...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: الجهاز والمتصفح
+      placeholder: "مثال: iPhone 15 / Safari أو Android / Chrome"
+    validations:
+      required: false
