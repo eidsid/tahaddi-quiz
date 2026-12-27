@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyDailyRenewals,
+  canStartDailyQuestion,
   canPurchaseInMode,
   computeNextStreak,
   createChallengeLifelines,
@@ -16,7 +17,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from "../src/lib/security.ts";
-import { createDefaultProgress } from "../src/lib/storage.ts";
+import { createDefaultProgress, sanitizeProgress } from "../src/lib/storage.ts";
 
 test("HMAC session token verifies cleanly and rejects tampering", () => {
   process.env.SESSION_SECRET = "test_secret_with_more_than_32_characters_12345";
@@ -61,6 +62,18 @@ test("economy renews free lifelines daily without wiping purchased extras", () =
   assert.equal(renewed.lifelines.extraTime, 3); // preserved!
   assert.equal(renewed.lifelines.hint, 1);
   assert.equal(renewed.adsWatchedToday, 0);
+});
+
+test("daily question is unavailable after it has been completed", () => {
+  const initial = createDefaultProgress("2026-12-24");
+  assert.equal(canStartDailyQuestion(initial, "2026-12-24"), true);
+
+  const completed = {
+    ...initial,
+    dailyQuestionDate: "2026-12-24",
+  };
+  assert.equal(canStartDailyQuestion(completed, "2026-12-24"), false);
+  assert.equal(canStartDailyQuestion(completed, "2026-12-25"), true);
 });
 
 test("store purchase, daily ad cap, and challenge mode lock behave strictly", () => {
@@ -116,4 +129,32 @@ test("streak and level math stay consistent", () => {
   const lvl = getLevelInfo(235);
   assert.equal(lvl.level, 3);
   assert.equal(lvl.currentXp, 35);
+});
+
+test("corrupted local progress fields fall back to safe values", () => {
+  const sanitized = sanitizeProgress({
+    coins: "many" as unknown as number,
+    xp: -20,
+    bestScorePct: 900,
+    lifelines: {
+      fifty: "bad",
+      extraTime: -3,
+      hint: 2,
+      skip: 1,
+      secondChance: 1,
+    } as unknown as ReturnType<typeof createDefaultProgress>["lifelines"],
+    settings: {
+      timerSeconds: "bad",
+      theme: "neon",
+      soundEnabled: "yes",
+    } as unknown as ReturnType<typeof createDefaultProgress>["settings"],
+  });
+
+  assert.equal(sanitized.coins, 20);
+  assert.equal(sanitized.xp, 0);
+  assert.equal(sanitized.bestScorePct, 100);
+  assert.equal(sanitized.lifelines.extraTime, 1);
+  assert.equal(sanitized.settings.timerSeconds, 10);
+  assert.equal(sanitized.settings.theme, "auto");
+  assert.equal(sanitized.settings.soundEnabled, true);
 });
