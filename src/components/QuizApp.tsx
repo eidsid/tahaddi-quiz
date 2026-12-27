@@ -48,6 +48,7 @@ import { CATEGORIES, CATEGORY_MAP } from "@/lib/categories";
 import {
   applyDailyRenewals,
   buildSmartHint,
+  canStartDailyQuestion,
   COINS_PER_CORRECT,
   computeNextStreak,
   createChallengeLifelines,
@@ -473,6 +474,11 @@ export function QuizApp() {
       }
     ) => {
       stopActiveSpeech();
+      if (mode === "daily" && !canStartDailyQuestion(progress)) {
+        showToast("أجبت سؤال اليوم بالفعل — ارجع بكرة لسؤال جديد!");
+        setScreen("home");
+        return;
+      }
       const cat = opts?.category ?? selectedCategory;
       const diff = opts?.difficulty ?? selectedDifficulty;
       const cnt = opts?.count ?? selectedCount;
@@ -544,8 +550,7 @@ export function QuizApp() {
     },
     [
       prepareQuestionState,
-      progress.mistakeIds,
-      progress.seenQuestionIds,
+      progress,
       selectedCategory,
       selectedCount,
       selectedDifficulty,
@@ -726,6 +731,13 @@ export function QuizApp() {
         ];
         stopActiveSpeech();
         setRecords(nextRecords);
+        if (activeMode === "daily") {
+          persist((prev) => ({
+            ...prev,
+            dailyQuestionDate: getTodayKey(),
+            dailyQuestionCorrect: false,
+          }));
+        }
         showToast("تم تخطي السؤال.");
         if (currentIndex + 1 >= roundQuestions.length) {
           void finalizeRound(nextRecords);
@@ -744,16 +756,12 @@ export function QuizApp() {
   };
 
   const handleBuyLifeline = (id: LifelineId) => {
-    let bought = false;
-    persist((prev) => {
-      const res = purchaseLifeline(prev, id);
-      if (res.ok) {
-        bought = true;
-        return res.progress;
-      }
-      return prev;
-    });
-    if (bought) {
+    const result = purchaseLifeline(progress, id);
+    if (result.ok) {
+      persist((prev) => {
+        const latest = purchaseLifeline(prev, id);
+        return latest.ok ? latest.progress : prev;
+      });
       playCoin(progress.settings.soundEnabled);
       showToast("تم الشراء وإضافة المساعدة لرصيدك!");
     } else {
@@ -763,23 +771,19 @@ export function QuizApp() {
 
   const handleAdReward = useCallback(
     (id: LifelineId) => {
-      let granted = false;
-      persist((prev) => {
-        const res = grantAdReward(prev, id);
-        if (res.ok) {
-          granted = true;
-          return res.progress;
-        }
-        return prev;
-      });
-      if (granted) {
+      const result = grantAdReward(progress, id);
+      if (result.ok) {
+        persist((prev) => {
+          const latest = grantAdReward(prev, id);
+          return latest.ok ? latest.progress : prev;
+        });
         playCoin(progress.settings.soundEnabled);
         showToast("تمت إضافة +1 مساعدة مجانية!");
       } else {
         showToast("وصلت للحد اليومي للإعلانات المجانية.");
       }
     },
-    [persist, progress.settings.soundEnabled, showToast]
+    [persist, progress, showToast]
   );
 
   const updateSettings = (patch: Partial<UserSettings>) => {
@@ -1086,7 +1090,7 @@ export function QuizApp() {
                 </div>
               )}
 
-              <div className="btn-row" style={{ marginTop: 4 }}>
+              <div className="btn-row home-start-actions" style={{ marginTop: 4 }}>
                 <button
                   type="button"
                   id="start-game-btn"
@@ -1426,14 +1430,16 @@ export function QuizApp() {
             />
 
             <div className="btn-row" style={{ marginTop: 12 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void startRound(activeMode === "challenge" ? "timed" : activeMode)}
-              >
-                <RotateCcw size={18} />
-                العب جولة أخرى
-              </button>
+              {activeMode !== "daily" && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void startRound(activeMode === "challenge" ? "timed" : activeMode)}
+                >
+                  <RotateCcw size={18} />
+                  العب جولة أخرى
+                </button>
+              )}
               <button type="button" className="btn btn-secondary" onClick={() => setScreen("home")}>
                 <Home size={18} />
                 الرئيسية
@@ -1512,13 +1518,24 @@ export function QuizApp() {
         alreadySpunToday={wheelSpunToday}
         onClose={() => setWheelOpen(false)}
         onWin={(amount) => {
+          if (wheelSpunToday) {
+            showToast("استخدمت لفتك المجانية بالفعل!");
+            return;
+          }
           playCoin(progress.settings.soundEnabled);
-          persist((prev) => ({
-            ...prev,
-            coins: prev.coins + amount,
-            lastWheelSpinDate: getTodayKey(),
-          }));
-          showToast(`كسبت ${amount} عملة من عجلة الحظ!`);
+          persist((prev) => {
+            if (prev.lastWheelSpinDate === getTodayKey()) return prev;
+            return {
+              ...prev,
+              coins: prev.coins + amount,
+              lastWheelSpinDate: getTodayKey(),
+            };
+          });
+          if (wheelSpunToday) {
+            showToast("استخدمت لفتك المجانية بالفعل!");
+          } else {
+            showToast(`كسبت ${amount} عملة من عجلة الحظ!`);
+          }
         }}
       />
 

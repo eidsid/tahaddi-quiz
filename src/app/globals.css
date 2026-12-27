@@ -45,7 +45,7 @@
   --radius-pill: 999px;
 
   --max-width: 720px;
-  --font-sans: var(--font-cairo), "Cairo", "Segoe UI", Tahoma, sans-serif;
+  --font-sans: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
   --text-scale: 1;
 }
 
@@ -276,6 +276,42 @@ button:disabled {
 
 .icon-btn:active:not(:disabled) {
   transform: scale(0.96);
+}
+
+@media (max-width: 359px) {
+  .header-inner {
+    gap: 6px;
+    padding-inline: 12px;
+  }
+
+  .brand-link {
+    gap: 8px;
+  }
+
+  .brand-icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .header-actions {
+    gap: 4px;
+  }
+
+  .stat-chip {
+    gap: 4px;
+    height: 36px;
+    padding-inline: 7px;
+    font-size: 0.8rem;
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
 }
 
 /* Home Hero Card */
@@ -670,6 +706,21 @@ html[data-theme="dark"] .hero-card {
   width: 100%;
 }
 
+@media (max-width: 599px) {
+  .home-start-actions {
+    position: sticky;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    z-index: 20;
+    margin-inline: -4px;
+    padding: 8px 4px;
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
+    box-shadow: 0 -6px 18px rgba(15, 37, 43, 0.08);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+}
+
 /* Play Screen */
 .play-shell {
   padding-top: 14px;
@@ -979,6 +1030,28 @@ html[data-theme="dark"] .hero-card {
 .lifeline-count.plus {
   background: var(--accent);
   color: var(--accent-ink);
+}
+
+@media (max-width: 599px) {
+  .play-shell {
+    padding-bottom: 32px;
+  }
+
+  .lifelines-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    margin-inline: -16px;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    border-top: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .lifeline-btn {
+    min-height: 64px;
+  }
 }
 
 /* Duolingo-style Sliding Answer Sheet */
