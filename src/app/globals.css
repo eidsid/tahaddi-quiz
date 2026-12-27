@@ -518,6 +518,10 @@ html[data-theme="dark"] .hero-card {
   border-color: var(--border-strong);
 }
 
+#cat-all {
+  grid-column: 1 / -1;
+}
+
 .category-card.selected {
   border-color: var(--primary);
   background: var(--primary-soft);
@@ -1001,13 +1005,23 @@ html[data-theme="dark"] .hero-card {
 }
 
 .result-sheet.correct {
-  background: color-mix(in srgb, var(--success-bg) 92%, var(--bg-elevated));
+  background: #e7f9ed;
   border-top-color: var(--success-border);
 }
 
 .result-sheet.wrong {
-  background: color-mix(in srgb, var(--danger-bg) 92%, var(--bg-elevated));
+  background: #fdecec;
   border-top-color: var(--danger-border);
+}
+
+html[data-theme="dark"] .result-sheet.correct {
+  background: #112b1e;
+  border-top-color: #2f855a;
+}
+
+html[data-theme="dark"] .result-sheet.wrong {
+  background: #2c1518;
+  border-top-color: #b91c1c;
 }
 
 @keyframes sheetSlideUp {
@@ -1169,14 +1183,14 @@ html[data-theme="dark"] .hero-card {
 .store-grid {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .store-item {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px;
+  padding: 10px 12px;
   border-radius: var(--radius-md);
   background: var(--bg);
   border: 1px solid var(--border);
