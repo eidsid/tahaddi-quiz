@@ -129,6 +129,13 @@ export function canPurchaseInMode(mode: GameMode): boolean {
   return mode !== "challenge";
 }
 
+export function canStartDailyQuestion(
+  progress: UserProgress,
+  todayKey = getTodayKey()
+): boolean {
+  return progress.dailyQuestionDate !== todayKey;
+}
+
 export function purchaseLifeline(
   progress: UserProgress,
   lifelineId: LifelineId

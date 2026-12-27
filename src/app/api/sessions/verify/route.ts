@@ -44,6 +44,25 @@ export async function POST(request: Request) {
 
   const allowedIds = new Set(verified.payload.qids);
   const seenInSubmission = new Set<string>();
+  for (const entry of parsed.data.answers) {
+    if (!allowedIds.has(entry.questionId) || seenInSubmission.has(entry.questionId)) {
+      return NextResponse.json(
+        { error: "invalid_answers", message: "يجب تقديم إجابة واحدة لكل سؤال في الجلسة فقط." },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    seenInSubmission.add(entry.questionId);
+  }
+  if (
+    verified.payload.mode !== "survival" &&
+    seenInSubmission.size !== allowedIds.size
+  ) {
+    return NextResponse.json(
+      { error: "incomplete_session", message: "يجب تقديم الإجابات لجميع أسئلة الجلسة." },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  seenInSubmission.clear();
   let correctCount = 0;
   let flaggedFastAnswers = 0;
 
