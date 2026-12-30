@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import { LIFELINES, MAX_ADS_PER_DAY } from "@/lib/economy";
+import { getAdsConfig, isRewardedAdEnabled } from "@/lib/ads";
+import { AdBanner } from "@/components/AdBanner";
 import type { GameMode, LifelineId, UserProgress } from "@/lib/types";
 
 interface StoreSheetProps {
@@ -188,11 +190,15 @@ export function StoreSheet({
               <div>
                 <strong style={{ fontSize: "0.92rem", display: "flex", alignItems: "center", gap: 6 }}>
                   <PlayCircle size={18} color="var(--primary)" aria-hidden="true" />
-                  مساعدة مجانية بإعلان (تجريبي)
+                  {isRewardedAdEnabled()
+                    ? "مساعدة مجانية بإعلان"
+                    : "مساعدة مجانية بإعلان (تجريبي)"}
                 </strong>
                 <small>
                   {adCountdown !== null
-                    ? `جاري عرض الإعلان التجريبي... ${adCountdown} ث`
+                    ? isRewardedAdEnabled()
+                      ? `جاري عرض الإعلان... ${adCountdown} ث`
+                      : `جاري عرض الإعلان التجريبي... ${adCountdown} ث`
                     : remainingAds > 0
                       ? `متاح ${remainingAds} مرات اليوم — يضيف +1 فوراً`
                       : "وصلت للحد اليومي للإعلانات المجانية"}
@@ -211,6 +217,13 @@ export function StoreSheet({
                 {adCountdown !== null ? `${adCountdown}ث` : "شاهد"}
               </button>
             </div>
+            {adCountdown !== null && isRewardedAdEnabled() && (
+              <AdBanner
+                slotId={getAdsConfig().rewardedSlotId}
+                format="rectangle"
+                ariaLabel="إعلان المكافأة"
+              />
+            )}
           </>
         )}
       </div>

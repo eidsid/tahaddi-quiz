@@ -43,6 +43,7 @@ import {
   selectRoundQuestions,
 } from "@/data/helpers";
 import { QUESTIONS } from "@/data/questions";
+import { AdBanner } from "@/components/AdBanner";
 import { BADGES, evaluateNewBadges } from "@/lib/badges";
 import { CATEGORIES, CATEGORY_MAP } from "@/lib/categories";
 import {
@@ -1447,9 +1448,7 @@ export function QuizApp() {
             </div>
 
             {/* Child-safe, non-intrusive ad slot reserved strictly on result screen */}
-            <div className="safe-ad-slot" aria-label="مساحة إعلانية مستقبلية">
-              مساحة إعلانية آمنة ومناسبة لكل الأعمار (تُفعَّل لاحقاً من لوحة التحكم بعد ربط النطاق)
-            </div>
+            <AdBanner ariaLabel="مساحة إعلانية" />
           </section>
         )}
 
