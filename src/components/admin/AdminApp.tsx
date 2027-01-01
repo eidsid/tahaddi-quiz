@@ -162,6 +162,7 @@ export function AdminApp() {
       const stored = window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
       if (cancelled) return;
       if (!stored) {
+        setSettingsLoading(false);
         setAuthState("locked");
         return;
       }
