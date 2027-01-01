@@ -142,6 +142,29 @@ export function AdminAccountsPanel({
     }
   };
 
+  const handleDelete = async (admin: AdminAccount) => {
+    if (!window.confirm(`حذف حساب ${admin.email}؟ لا يمكن التراجع.`)) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/admin/accounts/${encodeURIComponent(admin.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        setMessage({ kind: "error", text: data?.message || "تعذر حذف الحساب." });
+        return;
+      }
+      setMessage({ kind: "ok", text: "تم حذف حساب الإدارة." });
+      await loadAdmins();
+    } catch {
+      setMessage({ kind: "error", text: "تعذر الاتصال بالخادم. جرّب مرة أخرى." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleResetPassword = async (id: string) => {
     if (resetPassword.length < 10) {
       setMessage({ kind: "error", text: "كلمة السر الجديدة لازم تكون 10 أحرف على الأقل." });
@@ -309,6 +332,14 @@ export function AdminAccountsPanel({
                           }}
                         >
                           تغيير كلمة السر
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy || isSelf}
+                          onClick={() => void handleDelete(admin)}
+                        >
+                          حذف
                         </button>
                       </div>
                       {resetId === admin.id && (

@@ -3,6 +3,7 @@ import { hashAdminPassword } from "@/lib/admin-auth";
 import { authorizeAdmin, recordAdminAction } from "@/lib/admin-guard";
 import {
   countActiveOwners,
+  deleteAdmin,
   deleteAdminSessionsForAdmin,
   findAdminById,
   updateAdmin,
@@ -133,4 +134,69 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     },
     { status: 200, headers: auth.headers }
   );
+}
+
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const auth = await authorizeAdmin(request, "accounts:delete", { ownerOnly: true });
+  if (auth.response) return auth.response;
+
+  const { id } = await context.params;
+  const target = await findAdminById(id);
+  if (!target) {
+    return NextResponse.json(
+      { error: "not_found", message: "حساب الإدارة غير موجود." },
+      { status: 404, headers: auth.headers }
+    );
+  }
+
+  if (auth.actor?.adminId === id) {
+    return NextResponse.json(
+      { error: "cannot_delete_self", message: "لا يمكنك حذف حسابك الحالي." },
+      { status: 400, headers: auth.headers }
+    );
+  }
+
+  if (target.role === "owner" && target.active) {
+    const owners = await countActiveOwners();
+    if (owners !== null && owners <= 1) {
+      return NextResponse.json(
+        { error: "last_owner", message: "لا يمكن حذف آخر حساب مالك نشط." },
+        { status: 400, headers: auth.headers }
+      );
+    }
+  }
+
+  const result = await deleteAdmin(id);
+  if (result === "not_found") {
+    return NextResponse.json(
+      { error: "not_found", message: "حساب الإدارة غير موجود." },
+      { status: 404, headers: auth.headers }
+    );
+  }
+  if (result === "unavailable") {
+    return NextResponse.json(
+      {
+        error: "database_unavailable",
+        message: "قاعدة البيانات غير متصلة حالياً، تعذر حذف الحساب.",
+      },
+      { status: 503, headers: auth.headers }
+    );
+  }
+  if (result !== "database") {
+    return NextResponse.json(
+      { error: "database_error", message: "تعذر حذف حساب الإدارة." },
+      { status: 500, headers: auth.headers }
+    );
+  }
+
+  if (auth.actor) {
+    await recordAdminAction(request, auth.actor, {
+      action: "admin.delete",
+      entityType: "admin",
+      entityId: id,
+      details: { email: target.email, role: target.role },
+    });
+  }
+
+  return NextResponse.json({ ok: true, id }, { status: 200, headers: auth.headers });
 }

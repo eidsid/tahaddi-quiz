@@ -23,6 +23,7 @@ const ACTION_LABELS: Record<string, string> = {
   "admin.logout": "تسجيل خروج",
   "admin.create": "إنشاء حساب إدارة",
   "admin.update": "تعديل حساب إدارة",
+  "admin.delete": "حذف حساب إدارة",
 };
 
 function formatDate(value: string): string {
