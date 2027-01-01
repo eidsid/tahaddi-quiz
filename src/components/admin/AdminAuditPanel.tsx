@@ -17,6 +17,7 @@ export interface AuditLogEntry {
 const ACTION_LABELS: Record<string, string> = {
   "question.create": "إضافة سؤال",
   "question.delete": "حذف سؤال",
+  "report.update": "تحديث حالة بلاغ",
   "settings.update": "تعديل الإعدادات",
   "admin.login": "تسجيل دخول",
   "admin.login_failed": "محاولة دخول فاشلة",
