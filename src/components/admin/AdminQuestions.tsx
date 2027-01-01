@@ -12,13 +12,19 @@ const DIFF_LABELS: Record<Difficulty, string> = {
   hard: "صعب",
 };
 
-export function AdminQuestions({ token }: { token: string }) {
+export function AdminQuestions({
+  token,
+  initialSearch = "",
+}: {
+  token: string;
+  initialSearch?: string;
+}) {
   const [items, setItems] = useState<Question[]>(() => [...QUESTIONS]);
   const [source, setSource] = useState<"database" | "static" | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filterCat, setFilterCat] = useState<CategoryId | "all">("all");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [showAdd, setShowAdd] = useState(false);
 
   const [newText, setNewText] = useState("");

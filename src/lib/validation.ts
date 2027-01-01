@@ -51,6 +51,13 @@ export const reportQuestionSchema = z.object({
   note: z.string().trim().max(400).optional(),
 });
 
+export const reportStatusSchema = z.enum(["open", "resolved", "dismissed"]);
+
+export const adminReportUpdateSchema = z.object({
+  id: z.string().trim().min(8).max(64).regex(/^[a-z0-9-]+$/i),
+  status: reportStatusSchema,
+});
+
 export const adminRoleSchema = z.enum(["owner", "admin"]);
 
 const adminEmailSchema = z

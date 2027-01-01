@@ -1,6 +1,7 @@
 "use client";
 
-import { AlertTriangle, Flag, MessageSquareWarning, PlayCircle } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, ExternalLink, Flag, MessageSquareWarning, PlayCircle } from "lucide-react";
 
 export interface AdminOverviewData {
   questionCount: number;
@@ -30,11 +31,11 @@ const REASON_LABELS: Record<string, string> = {
   other: "أخرى",
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  open: "مفتوح",
-  resolved: "تم الحل",
-  dismissed: "مستبعد",
-};
+const STATUS_OPTIONS = [
+  { value: "open", label: "مفتوح" },
+  { value: "resolved", label: "تم الحل" },
+  { value: "dismissed", label: "مستبعد" },
+] as const;
 
 function formatDate(value: string): string {
   const date = new Date(value);
@@ -46,14 +47,48 @@ function formatDate(value: string): string {
 }
 
 export function AdminOverviewPanel({
+  token,
   data,
   loading,
   onRefresh,
+  onOpenQuestion,
 }: {
+  token: string;
   data: AdminOverviewData | null;
   loading: boolean;
   onRefresh: () => void;
+  onOpenQuestion: (questionId: string) => void;
 }) {
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [statusOverrides, setStatusOverrides] = useState<Record<string, string>>({});
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const handleStatusChange = async (id: string, status: string) => {
+    setUpdatingId(id);
+    setActionError(null);
+    try {
+      const res = await fetch("/api/admin/reports", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ id, status }),
+      });
+      const body = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        setActionError(body?.message || "تعذر تحديث حالة البلاغ.");
+        return;
+      }
+      setStatusOverrides((prev) => ({ ...prev, [id]: status }));
+      onRefresh();
+    } catch {
+      setActionError("تعذر الاتصال بالخادم. جرّب مرة أخرى.");
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   if (loading && !data) {
     return <p className="admin-note">جاري تحميل الإحصائيات...</p>;
   }
@@ -114,6 +149,9 @@ export function AdminOverviewPanel({
           <h3 style={{ margin: "18px 0 8px", fontSize: "1.05rem" }}>
             آخر البلاغات ({overview.totalReports} بلاغ إجمالاً)
           </h3>
+          {actionError && (
+            <p style={{ margin: "8px 0", fontWeight: 700, color: "var(--danger)" }}>{actionError}</p>
+          )}
           {overview.reports.length === 0 ? (
             <p className="admin-note">لا توجد بلاغات حتى الآن.</p>
           ) : (
@@ -128,6 +166,7 @@ export function AdminOverviewPanel({
                     <th>ملاحظة</th>
                     <th>الحالة</th>
                     <th>التاريخ</th>
+                    <th>فتح السؤال</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -138,8 +177,33 @@ export function AdminOverviewPanel({
                       </td>
                       <td>{REASON_LABELS[report.reason] ?? report.reason}</td>
                       <td>{report.note || "—"}</td>
-                      <td>{STATUS_LABELS[report.status] ?? report.status}</td>
+                      <td>
+                        <select
+                          className="form-select"
+                          style={{ minWidth: 120 }}
+                          value={statusOverrides[report.id] ?? report.status}
+                          disabled={updatingId === report.id}
+                          aria-label={`حالة البلاغ عن السؤال ${report.question_id}`}
+                          onChange={(e) => void handleStatusChange(report.id, e.target.value)}
+                        >
+                          {STATUS_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
                       <td style={{ whiteSpace: "nowrap" }}>{formatDate(report.created_at)}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onOpenQuestion(report.question_id)}
+                        >
+                          <ExternalLink size={15} />
+                          فتح السؤال
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

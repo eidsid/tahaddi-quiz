@@ -74,6 +74,7 @@ export function AdminApp() {
   const [loginBusy, setLoginBusy] = useState(false);
 
   const [tab, setTab] = useState<TabId>("overview");
+  const [questionSearch, setQuestionSearch] = useState("");
   const [savedSettings, setSavedSettings] = useState<SiteSettings>(DEFAULT_SETTINGS);
   const [draftSettings, setDraftSettings] = useState<SiteSettings>(DEFAULT_SETTINGS);
   const [settingsLoading, setSettingsLoading] = useState(true);
@@ -424,6 +425,7 @@ export function AdminApp() {
             className={`admin-tab ${tab === item.id ? "active" : ""}`}
             aria-current={tab === item.id ? "page" : undefined}
             onClick={() => {
+              setQuestionSearch("");
               setTab(item.id);
               setSaveMessage(null);
             }}
@@ -437,16 +439,22 @@ export function AdminApp() {
       <div className="doc-card admin-content">
         {tab === "overview" && (
           <AdminOverviewPanel
+            token={token}
             data={overview}
             loading={overviewLoading}
             onRefresh={() => void fetchOverview(token)}
+            onOpenQuestion={(questionId) => {
+              setQuestionSearch(questionId);
+              setTab("questions");
+              setSaveMessage(null);
+            }}
           />
         )}
         {tab === "themes" && (
           <AdminThemesPanel settings={draftSettings} onChange={setDraftSettings} />
         )}
         {tab === "ads" && <AdminAdsPanel settings={draftSettings} onChange={setDraftSettings} />}
-        {tab === "questions" && <AdminQuestions token={token} />}
+        {tab === "questions" && <AdminQuestions token={token} initialSearch={questionSearch} />}
         {tab === "audit" && <AdminAuditPanel token={token} />}
         {tab === "accounts" && actor?.role === "owner" && (
           <AdminAccountsPanel token={token} currentEmail={actor.email} />
