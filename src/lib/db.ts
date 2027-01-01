@@ -56,6 +56,11 @@ const SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_questions_active ON questions (active, category)`,
+  `CREATE TABLE IF NOT EXISTS question_bank_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS admins (
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL UNIQUE,
@@ -404,7 +409,53 @@ async function seedQuestionsIfNeeded(db: D1DatabaseLike): Promise<boolean> {
     );
   }
   console.info(JSON.stringify({ event: "questions_seeded", count: QUESTIONS.length }));
+  await bumpQuestionBankVersion(db);
   return true;
+}
+
+/**
+ * Advances the shared question bank version so every worker isolate drops its
+ * in-memory snapshot on the next request. Best effort; readers also have a
+ * safety TTL.
+ */
+async function bumpQuestionBankVersion(db: D1DatabaseLike): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO question_bank_meta (key, value, updated_at)
+         VALUES ('version', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .bind(`${Date.now()}-${crypto.randomUUID()}`, new Date().toISOString())
+      .run();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "question_bank_version_bump_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+  }
+}
+
+/** Returns the shared question bank version, "0" before the first bump, or null when D1 is unavailable. */
+export async function getQuestionBankVersion(): Promise<string | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare("SELECT value FROM question_bank_meta WHERE key = 'version'")
+      .all<{ value?: string }>();
+    return result.results?.[0]?.value ?? "0";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "question_bank_version_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
 }
 
 let questionsSeedPromise: Promise<boolean> | null = null;
@@ -483,6 +534,7 @@ export async function upsertQuestion(question: Question): Promise<SiteSettingsWr
         new Date().toISOString()
       )
       .run();
+    await bumpQuestionBankVersion(db);
     return "database";
   } catch (error) {
     console.error(
@@ -533,6 +585,7 @@ export async function deactivateQuestion(id: string): Promise<SiteSettingsWriteR
       .prepare("UPDATE questions SET active = 0, updated_at = ? WHERE id = ?")
       .bind(new Date().toISOString(), id)
       .run();
+    await bumpQuestionBankVersion(db);
     return "database";
   } catch (error) {
     console.error(
