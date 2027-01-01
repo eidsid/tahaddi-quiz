@@ -117,6 +117,8 @@ export function AdminOverviewPanel({
           {overview.reports.length === 0 ? (
             <p className="admin-note">لا توجد بلاغات حتى الآن.</p>
           ) : (
+            <>
+            <p className="admin-table-hint">اسحب الجدول يمينًا أو يسارًا لعرض باقي الأعمدة</p>
             <div className="admin-table-wrap">
               <table className="admin-table">
                 <thead>
@@ -143,6 +145,7 @@ export function AdminOverviewPanel({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </>
       )}

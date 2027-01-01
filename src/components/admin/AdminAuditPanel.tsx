@@ -99,7 +99,9 @@ export function AdminAuditPanel({ token }: { token: string }) {
       )}
 
       {logs.length > 0 && (
-        <div className="admin-table-wrap" style={{ marginTop: 14 }}>
+        <>
+          <p className="admin-table-hint">اسحب الجدول يمينًا أو يسارًا لعرض باقي الأعمدة</p>
+          <div className="admin-table-wrap" style={{ marginTop: 14 }}>
           <table className="admin-table">
             <thead>
               <tr>
@@ -146,7 +148,8 @@ export function AdminAuditPanel({ token }: { token: string }) {
               ))}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
     </section>
   );
