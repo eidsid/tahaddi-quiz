@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { selectRoundQuestions, toPublicQuestion } from "@/data/helpers";
+import { selectRoundQuestionsFromSource } from "@/lib/questions-source";
+import { toPublicQuestion } from "@/data/helpers";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { extractClientIp, hashClientIp, signSessionToken } from "@/lib/security";
 import { startSessionSchema } from "@/lib/validation";
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const selected = selectRoundQuestions({
+  const selected = await selectRoundQuestionsFromSource({
     category: parsed.data.category,
     difficulty: parsed.data.difficulty,
     count: parsed.data.count,

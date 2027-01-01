@@ -17,12 +17,21 @@ export function getQuestionById(id: string): Question | undefined {
   return QUESTIONS.find((q) => q.id === id);
 }
 
-export function getQuestionsByIds(ids: string[]): Question[] {
-  const byId = new Map(QUESTIONS.map((q) => [q.id, q]));
+export function getQuestionsByIdsFrom(
+  questions: readonly Question[],
+  ids: string[]
+): Question[] {
+  const byId = new Map(questions.map((q) => [q.id, q]));
   return ids.map((id) => byId.get(id)).filter((q): q is Question => Boolean(q));
 }
 
-export function getCategoryCounts(): Record<CategoryId, number> {
+export function getQuestionsByIds(ids: string[]): Question[] {
+  return getQuestionsByIdsFrom(QUESTIONS, ids);
+}
+
+export function getCategoryCountsFrom(
+  questions: readonly Question[]
+): Record<CategoryId, number> {
   const counts: Record<CategoryId, number> = {
     general: 0,
     geography: 0,
@@ -34,10 +43,14 @@ export function getCategoryCounts(): Record<CategoryId, number> {
     islamic: 0,
     technology: 0,
   };
-  for (const q of QUESTIONS) {
+  for (const q of questions) {
     counts[q.category] += 1;
   }
   return counts;
+}
+
+export function getCategoryCounts(): Record<CategoryId, number> {
+  return getCategoryCountsFrom(QUESTIONS);
 }
 
 export function shuffleArray<T>(items: readonly T[]): T[] {
@@ -50,12 +63,62 @@ export function shuffleArray<T>(items: readonly T[]): T[] {
 }
 
 /** Deterministic daily question based on UTC date key */
-export function getDailyQuestion(dateKey = getTodayKey()): Question {
+export function getDailyQuestionFrom(
+  questions: readonly Question[],
+  dateKey = getTodayKey()
+): Question {
+  const pool = questions.length > 0 ? questions : QUESTIONS;
   let hash = 0;
   for (let i = 0; i < dateKey.length; i += 1) {
     hash = (hash * 31 + dateKey.charCodeAt(i)) >>> 0;
   }
-  return QUESTIONS[hash % QUESTIONS.length];
+  return pool[hash % pool.length];
+}
+
+export function getDailyQuestion(dateKey = getTodayKey()): Question {
+  return getDailyQuestionFrom(QUESTIONS, dateKey);
+}
+
+export function selectRoundQuestionsFrom(
+  questions: readonly Question[],
+  params: {
+    category: CategoryId | "all";
+    difficulty: Difficulty | "mixed";
+    count: number;
+    seenIds?: string[];
+    questionIds?: string[];
+  }
+): Question[] {
+  const pool0 = questions.length > 0 ? questions : QUESTIONS;
+
+  if (params.questionIds && params.questionIds.length > 0) {
+    const matched = getQuestionsByIdsFrom(pool0, params.questionIds);
+    if (matched.length > 0) {
+      return matched.slice(0, params.count);
+    }
+  }
+
+  let pool = pool0.filter((q) => {
+    const matchCat = params.category === "all" || q.category === params.category;
+    const matchDiff = params.difficulty === "mixed" || q.difficulty === params.difficulty;
+    return matchCat && matchDiff;
+  });
+
+  if (pool.length === 0) {
+    pool = pool0.filter(
+      (q) => params.category === "all" || q.category === params.category
+    );
+  }
+  if (pool.length === 0) {
+    pool = [...pool0];
+  }
+
+  const seenSet = new Set(params.seenIds ?? []);
+  const unseen = pool.filter((q) => !seenSet.has(q.id));
+  const seen = pool.filter((q) => seenSet.has(q.id));
+
+  const prioritized = [...shuffleArray(unseen), ...shuffleArray(seen)];
+  return prioritized.slice(0, Math.min(params.count, prioritized.length));
 }
 
 export function selectRoundQuestions(params: {
@@ -65,34 +128,7 @@ export function selectRoundQuestions(params: {
   seenIds?: string[];
   questionIds?: string[];
 }): Question[] {
-  if (params.questionIds && params.questionIds.length > 0) {
-    const matched = getQuestionsByIds(params.questionIds);
-    if (matched.length > 0) {
-      return matched.slice(0, params.count);
-    }
-  }
-
-  let pool = QUESTIONS.filter((q) => {
-    const matchCat = params.category === "all" || q.category === params.category;
-    const matchDiff = params.difficulty === "mixed" || q.difficulty === params.difficulty;
-    return matchCat && matchDiff;
-  });
-
-  if (pool.length === 0) {
-    pool = QUESTIONS.filter(
-      (q) => params.category === "all" || q.category === params.category
-    );
-  }
-  if (pool.length === 0) {
-    pool = [...QUESTIONS];
-  }
-
-  const seenSet = new Set(params.seenIds ?? []);
-  const unseen = pool.filter((q) => !seenSet.has(q.id));
-  const seen = pool.filter((q) => seenSet.has(q.id));
-
-  const prioritized = [...shuffleArray(unseen), ...shuffleArray(seen)];
-  return prioritized.slice(0, Math.min(params.count, prioritized.length));
+  return selectRoundQuestionsFrom(QUESTIONS, params);
 }
 
 export function encodeChallengeToken(payload: {

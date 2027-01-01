@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
-import { getCategoryCounts } from "@/data/helpers";
-import { QUESTIONS } from "@/data/questions";
+import { getCategoryCountsFrom } from "@/data/helpers";
+import { deactivateQuestion, upsertQuestion } from "@/lib/db";
+import {
+  getQuestionsSnapshot,
+  invalidateQuestionsCache,
+} from "@/lib/questions-source";
 import { verifyAdminBearerToken } from "@/lib/security";
 import { adminQuestionSchema } from "@/lib/validation";
 
@@ -15,11 +19,14 @@ export async function GET(request: Request) {
     );
   }
 
+  const { questions, source } = await getQuestionsSnapshot();
+
   return NextResponse.json(
     {
-      total: QUESTIONS.length,
-      categoryCounts: getCategoryCounts(),
-      questions: QUESTIONS,
+      total: questions.length,
+      source,
+      categoryCounts: getCategoryCountsFrom(questions),
+      questions,
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );
@@ -45,13 +52,64 @@ export async function POST(request: Request) {
     );
   }
 
-  // Validates the payload strictly; persistent writes occur once PostgreSQL is connected.
+  const stored = await upsertQuestion(parsed.data);
+  if (stored === "unavailable") {
+    return NextResponse.json(
+      {
+        error: "database_unavailable",
+        message: "قاعدة البيانات غير متصلة حالياً، تعذر حفظ السؤال.",
+      },
+      { status: 503, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  if (stored === "error") {
+    return NextResponse.json(
+      { error: "database_error", message: "تعذر حفظ السؤال في قاعدة البيانات." },
+      { status: 500, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  invalidateQuestionsCache();
   return NextResponse.json(
     {
       ok: true,
-      mode: "validation_only_until_db_connected",
+      mode: "database",
       question: parsed.data,
     },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+export async function DELETE(request: Request) {
+  if (!verifyAdminBearerToken(request)) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const id = new URL(request.url).searchParams.get("id")?.trim();
+  if (!id) {
+    return NextResponse.json({ error: "missing_id" }, { status: 400 });
+  }
+
+  const result = await deactivateQuestion(id);
+  if (result === "unavailable") {
+    return NextResponse.json(
+      {
+        error: "database_unavailable",
+        message: "قاعدة البيانات غير متصلة حالياً، تعذر حذف السؤال.",
+      },
+      { status: 503, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  if (result === "error") {
+    return NextResponse.json(
+      { error: "database_error", message: "تعذر حذف السؤال من قاعدة البيانات." },
+      { status: 500, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  invalidateQuestionsCache();
+  return NextResponse.json(
+    { ok: true, id },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );
 }

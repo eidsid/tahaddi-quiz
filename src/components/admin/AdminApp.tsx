@@ -318,7 +318,7 @@ export function AdminApp() {
           <AdminThemesPanel settings={draftSettings} onChange={setDraftSettings} />
         )}
         {tab === "ads" && <AdminAdsPanel settings={draftSettings} onChange={setDraftSettings} />}
-        {tab === "questions" && <AdminQuestions />}
+        {tab === "questions" && <AdminQuestions token={token} />}
       </div>
 
       {(tab === "themes" || tab === "ads") && (

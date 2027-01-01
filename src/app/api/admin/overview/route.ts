@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { QUESTIONS } from "@/data/questions";
 import { getAdminOverview } from "@/lib/db";
+import { getQuestionsSnapshot } from "@/lib/questions-source";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { extractClientIp, hashClientIp, verifyAdminBearerToken } from "@/lib/security";
 
@@ -29,10 +29,11 @@ export async function GET(request: Request) {
     );
   }
 
-  const overview = await getAdminOverview();
+  const [overview, snapshot] = await Promise.all([getAdminOverview(), getQuestionsSnapshot()]);
   return NextResponse.json(
     {
-      questionCount: QUESTIONS.length,
+      questionCount: snapshot.questions.length,
+      questionsSource: snapshot.source,
       databaseAvailable: overview !== null,
       overview,
     },
