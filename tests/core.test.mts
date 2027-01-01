@@ -18,6 +18,12 @@ import {
   verifySessionToken,
 } from "../src/lib/security.ts";
 import { createDefaultProgress, sanitizeProgress } from "../src/lib/storage.ts";
+import {
+  generateAdminSessionToken,
+  hashAdminPassword,
+  hashAdminSessionToken,
+  verifyAdminPassword,
+} from "../src/lib/admin-auth.ts";
 
 test("HMAC session token verifies cleanly and rejects tampering", () => {
   process.env.SESSION_SECRET = "test_secret_with_more_than_32_characters_12345";
@@ -129,6 +135,25 @@ test("streak and level math stay consistent", () => {
   const lvl = getLevelInfo(235);
   assert.equal(lvl.level, 3);
   assert.equal(lvl.currentXp, 35);
+});
+
+test("admin password hashing verifies the right password and rejects wrong ones", async () => {
+  const hash = await hashAdminPassword("StrongPass123!");
+  assert.match(hash, /^pbkdf2\$100000\$/);
+  assert.equal(await verifyAdminPassword("StrongPass123!", hash), true);
+  assert.equal(await verifyAdminPassword("WrongPass123!", hash), false);
+  assert.equal(await verifyAdminPassword("StrongPass123!", "not-a-hash"), false);
+  const second = await hashAdminPassword("StrongPass123!");
+  assert.notEqual(hash, second);
+});
+
+test("admin session tokens are random and hashed before storage", async () => {
+  const token = generateAdminSessionToken();
+  assert.ok(token.length >= 40);
+  assert.notEqual(token, generateAdminSessionToken());
+  const hash = await hashAdminSessionToken(token);
+  assert.equal(hash, await hashAdminSessionToken(token));
+  assert.notEqual(hash, token);
 });
 
 test("corrupted local progress fields fall back to safe values", () => {

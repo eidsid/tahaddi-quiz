@@ -51,6 +51,44 @@ export const reportQuestionSchema = z.object({
   note: z.string().trim().max(400).optional(),
 });
 
+export const adminRoleSchema = z.enum(["owner", "admin"]);
+
+const adminEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(200)
+  .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, { message: "البريد الإلكتروني غير صحيح" });
+
+export const adminLoginSchema = z.object({
+  email: adminEmailSchema,
+  password: z.string().min(1).max(200),
+});
+
+export const adminCreateSchema = z.object({
+  email: adminEmailSchema,
+  name: z.string().trim().min(2).max(80),
+  password: z.string().min(10).max(200),
+  role: adminRoleSchema.default("admin"),
+});
+
+export const adminUpdateSchema = z
+  .object({
+    name: z.string().trim().min(2).max(80).optional(),
+    role: adminRoleSchema.optional(),
+    active: z.boolean().optional(),
+    password: z.string().min(10).max(200).optional(),
+  })
+  .refine(
+    (value) =>
+      value.name !== undefined ||
+      value.role !== undefined ||
+      value.active !== undefined ||
+      value.password !== undefined,
+    { message: "لا توجد تغييرات" }
+  );
+
 export const adminQuestionSchema = z.object({
   id: z.string().min(2).max(40).regex(/^[a-z0-9_-]+$/i),
   category: categoryIdSchema,

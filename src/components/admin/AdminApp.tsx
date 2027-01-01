@@ -5,16 +5,20 @@ import Link from "next/link";
 import {
   BarChart3,
   HelpCircle,
+  History,
   Home,
   LogOut,
   Megaphone,
   Palette,
   Save,
   ShieldAlert,
+  Users,
 } from "lucide-react";
 import type { SiteSettings } from "@/lib/site-settings";
 import { announceSiteSettings } from "@/components/SiteSettingsProvider";
+import { AdminAccountsPanel } from "./AdminAccountsPanel";
 import { AdminAdsPanel, AdminThemesPanel } from "./AdminThemesPanel";
+import { AdminAuditPanel } from "./AdminAuditPanel";
 import { AdminOverviewPanel, type AdminOverviewData } from "./AdminOverviewPanel";
 import { AdminQuestions } from "./AdminQuestions";
 
@@ -32,13 +36,22 @@ const DEFAULT_SETTINGS: SiteSettings = {
   },
 };
 
-type TabId = "overview" | "themes" | "ads" | "questions";
+type TabId = "overview" | "themes" | "ads" | "questions" | "audit" | "accounts";
 
-const TABS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
+interface AdminActorInfo {
+  email: string;
+  name: string;
+  role: "owner" | "admin";
+  source: "token" | "session";
+}
+
+const TABS: Array<{ id: TabId; label: string; icon: React.ReactNode; ownerOnly?: boolean }> = [
   { id: "overview", label: "نظرة عامة", icon: <BarChart3 size={17} /> },
   { id: "themes", label: "الثيمات", icon: <Palette size={17} /> },
   { id: "ads", label: "الإعلانات", icon: <Megaphone size={17} /> },
   { id: "questions", label: "الأسئلة", icon: <HelpCircle size={17} /> },
+  { id: "audit", label: "سجل التغييرات", icon: <History size={17} /> },
+  { id: "accounts", label: "الحسابات", icon: <Users size={17} />, ownerOnly: true },
 ];
 
 function mergeSettings(raw: Partial<SiteSettings> | undefined): SiteSettings {
@@ -52,6 +65,10 @@ function mergeSettings(raw: Partial<SiteSettings> | undefined): SiteSettings {
 export function AdminApp() {
   const [token, setToken] = useState("");
   const [tokenInput, setTokenInput] = useState("");
+  const [loginMode, setLoginMode] = useState<"account" | "token">("account");
+  const [emailInput, setEmailInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [actor, setActor] = useState<AdminActorInfo | null>(null);
   const [authState, setAuthState] = useState<"checking" | "locked" | "ready">("checking");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
@@ -115,6 +132,18 @@ export function AdminApp() {
         setLoginError(null);
         setAuthState("ready");
         void fetchOverview(authToken);
+        try {
+          const meRes = await fetch("/api/admin/auth/me", {
+            headers: { Authorization: `Bearer ${authToken}` },
+            cache: "no-store",
+          });
+          if (meRes.ok) {
+            const me = (await meRes.json()) as { actor?: AdminActorInfo };
+            if (me.actor) setActor(me.actor);
+          }
+        } catch {
+          // Actor info is optional for the UI; the API still enforces auth.
+        }
         return true;
       } catch {
         setLoginError("تعذر الاتصال بالخادم. جرّب مرة أخرى.");
@@ -150,7 +179,44 @@ export function AdminApp() {
     };
   }, [loadAdminData]);
 
-  const handleLogin = async (e: React.FormEvent) => {
+  const handleAccountLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = emailInput.trim();
+    if (!email || !passwordInput) {
+      setLoginError("اكتب البريد الإلكتروني وكلمة السر.");
+      return;
+    }
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      const res = await fetch("/api/admin/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password: passwordInput }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        token?: string;
+        message?: string;
+      } | null;
+      if (!res.ok || !data?.token) {
+        setLoginError(data?.message || "تعذر تسجيل الدخول.");
+        return;
+      }
+      const ok = await loadAdminData(data.token);
+      if (ok) {
+        setToken(data.token);
+        setEmailInput("");
+        setPasswordInput("");
+        window.sessionStorage.setItem(TOKEN_STORAGE_KEY, data.token);
+      }
+    } catch {
+      setLoginError("تعذر الاتصال بالخادم. جرّب مرة أخرى.");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleTokenLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = tokenInput.trim();
     if (!value) {
@@ -169,8 +235,16 @@ export function AdminApp() {
   };
 
   const handleLogout = () => {
+    if (token) {
+      void fetch("/api/admin/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+    }
     window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     setToken("");
+    setActor(null);
+    setTab("overview");
     setAuthState("locked");
     setOverview(null);
     setSaveMessage(null);
@@ -233,31 +307,78 @@ export function AdminApp() {
           <ShieldAlert size={30} color="var(--warning)" aria-hidden="true" />
           <h1 style={{ fontSize: "1.4rem", margin: "8px 0 4px" }}>لوحة إدارة تحدي</h1>
           <p style={{ margin: "0 0 14px", color: "var(--text-muted)", fontSize: "0.9rem" }}>
-            ادخل برمز الإدارة (ADMIN_API_TOKEN) للتحكم في الثيمات والإعلانات ومتابعة البلاغات.
+            {loginMode === "account"
+              ? "ادخل ببريد وكلمة سر حساب الإدارة للتحكم في الموقع ومتابعة البلاغات."
+              : "ادخل برمز الإدارة القديم (ADMIN_API_TOKEN)."}
           </p>
-          <form onSubmit={handleLogin} className="settings-group">
-            <input
-              id="admin-token-input"
-              type="password"
-              className="form-input"
-              placeholder="رمز الإدارة"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              autoComplete="current-password"
-              dir="ltr"
-            />
-            {loginError && (
-              <p style={{ margin: 0, color: "var(--danger)", fontWeight: 700, fontSize: "0.86rem" }}>
-                {loginError}
-              </p>
-            )}
-            <button type="submit" className="btn btn-primary" disabled={loginBusy || settingsLoading}>
-              {loginBusy || settingsLoading ? "جاري التحقق..." : "دخول"}
-            </button>
-          </form>
+          {loginMode === "account" ? (
+            <form onSubmit={handleAccountLogin} className="settings-group">
+              <input
+                id="admin-email-input"
+                type="email"
+                className="form-input"
+                placeholder="البريد الإلكتروني"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                autoComplete="username"
+                dir="ltr"
+              />
+              <input
+                id="admin-password-input"
+                type="password"
+                className="form-input"
+                placeholder="كلمة السر"
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                autoComplete="current-password"
+                dir="ltr"
+              />
+              {loginError && (
+                <p style={{ margin: 0, color: "var(--danger)", fontWeight: 700, fontSize: "0.86rem" }}>
+                  {loginError}
+                </p>
+              )}
+              <button type="submit" className="btn btn-primary" disabled={loginBusy || settingsLoading}>
+                {loginBusy || settingsLoading ? "جاري التحقق..." : "دخول"}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleTokenLogin} className="settings-group">
+              <input
+                id="admin-token-input"
+                type="password"
+                className="form-input"
+                placeholder="رمز الإدارة"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                autoComplete="current-password"
+                dir="ltr"
+              />
+              {loginError && (
+                <p style={{ margin: 0, color: "var(--danger)", fontWeight: 700, fontSize: "0.86rem" }}>
+                  {loginError}
+                </p>
+              )}
+              <button type="submit" className="btn btn-primary" disabled={loginBusy || settingsLoading}>
+                {loginBusy || settingsLoading ? "جاري التحقق..." : "دخول"}
+              </button>
+            </form>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ marginTop: 12 }}
+            onClick={() => {
+              setLoginMode(loginMode === "account" ? "token" : "account");
+              setLoginError(null);
+            }}
+          >
+            {loginMode === "account" ? "الدخول برمز الإدارة القديم" : "الدخول بحساب إدارة"}
+          </button>
           <p className="admin-note" style={{ marginTop: 14 }}>
-            الرمز يُضبط على الخادم من متغير البيئة <code>ADMIN_API_TOKEN</code>. لو مش مضبوط، الحفظ
-            والتحكم مش هيعملوا.
+            {loginMode === "account"
+              ? "لو لسه بتستخدم الرمز الثابت ADMIN_API_TOKEN، تقدر تدخل بيه من الزر اللي فوق."
+              : "الرمز الثابت لسه شغال لحد ما كل الحسابات تتأكد."}
           </p>
           <Link href="/" className="btn btn-secondary btn-sm" style={{ marginTop: 12 }}>
             <Home size={16} />
@@ -268,12 +389,17 @@ export function AdminApp() {
     );
   }
 
+  const visibleTabs = TABS.filter((item) => !item.ownerOnly || actor?.role === "owner");
+
   return (
     <main className="app-container page-wide" style={{ paddingTop: 22 }}>
       <div className="section-heading" style={{ flexWrap: "wrap", gap: 10 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: "1.6rem" }}>لوحة الإدارة</h1>
-          <span>التحكم في المظهر والإعلانات ومتابعة الموقع</span>
+          <span>
+            التحكم في المظهر والإعلانات ومتابعة الموقع
+            {actor ? ` — ${actor.name || actor.email}` : ""}
+          </span>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Link href="/" className="btn btn-secondary btn-sm">
@@ -288,7 +414,7 @@ export function AdminApp() {
       </div>
 
       <nav className="admin-tabs" aria-label="أقسام لوحة الإدارة">
-        {TABS.map((item) => (
+        {visibleTabs.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -319,6 +445,10 @@ export function AdminApp() {
         )}
         {tab === "ads" && <AdminAdsPanel settings={draftSettings} onChange={setDraftSettings} />}
         {tab === "questions" && <AdminQuestions token={token} />}
+        {tab === "audit" && <AdminAuditPanel token={token} />}
+        {tab === "accounts" && actor?.role === "owner" && (
+          <AdminAccountsPanel token={token} currentEmail={actor.email} />
+        )}
       </div>
 
       {(tab === "themes" || tab === "ads") && (
