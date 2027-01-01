@@ -128,6 +128,11 @@ export function AdminQuestions({ token }: { token: string }) {
   };
 
   const handleDelete = async (id: string) => {
+    const target = items.find((item) => item.id === id);
+    const label = target?.text
+      ? `${target.text.slice(0, 60)}${target.text.length > 60 ? "…" : ""}`
+      : id;
+    if (!window.confirm(`حذف السؤال «${label}»؟ لا يمكن التراجع.`)) return;
     setSaving(true);
     try {
       const res = await fetch(`/api/admin/questions?id=${encodeURIComponent(id)}`, {
