@@ -982,34 +982,51 @@ export async function insertAuditLog(input: AuditLogInput): Promise<AdminWriteRe
   }
 }
 
-export async function listAuditLogs(options: {
+export interface AuditLogQuery {
   limit: number;
   action?: string;
-}): Promise<AuditLogRow[] | null> {
+  actor?: string;
+  cursor?: { createdAt: string; id: string };
+}
+
+export interface AuditLogPage {
+  logs: AuditLogRow[];
+  hasMore: boolean;
+}
+
+export async function listAuditLogs(options: AuditLogQuery): Promise<AuditLogPage | null> {
   const db = await getDatabase();
   if (!db) return null;
   try {
     const limit = Math.min(Math.max(options.limit, 1), 100);
-    const statement = options.action
-      ? db
-          .prepare(
-            `SELECT id, admin_id, actor, action, entity_type, entity_id, details, ip_hash, created_at
-             FROM audit_log
-             WHERE action = ?
-             ORDER BY created_at DESC
-             LIMIT ?`
-          )
-          .bind(options.action, limit)
-      : db
-          .prepare(
-            `SELECT id, admin_id, actor, action, entity_type, entity_id, details, ip_hash, created_at
-             FROM audit_log
-             ORDER BY created_at DESC
-             LIMIT ?`
-          )
-          .bind(limit);
+    const conditions: string[] = [];
+    const bindings: Array<string | number> = [];
+    if (options.action) {
+      conditions.push("action = ?");
+      bindings.push(options.action);
+    }
+    if (options.actor) {
+      const escaped = options.actor.replace(/[\\%_]/g, (char) => `\\${char}`);
+      conditions.push("actor LIKE ? ESCAPE '\\'");
+      bindings.push(`%${escaped}%`);
+    }
+    if (options.cursor) {
+      conditions.push("(created_at < ? OR (created_at = ? AND id < ?))");
+      bindings.push(options.cursor.createdAt, options.cursor.createdAt, options.cursor.id);
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const statement = db
+      .prepare(
+        `SELECT id, admin_id, actor, action, entity_type, entity_id, details, ip_hash, created_at
+         FROM audit_log
+         ${where}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`
+      )
+      .bind(...bindings, limit + 1);
     const result = await statement.all<AuditLogRow>();
-    return result.results ?? [];
+    const rows = result.results ?? [];
+    return { logs: rows.slice(0, limit), hasMore: rows.length > limit };
   } catch (error) {
     console.error(
       JSON.stringify({
