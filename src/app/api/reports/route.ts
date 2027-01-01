@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { getQuestionById } from "@/data/helpers";
+import { findQuestion } from "@/lib/questions-source";
 import { saveQuestionReport } from "@/lib/db";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { extractClientIp, hashClientIp } from "@/lib/security";
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const question = getQuestionById(parsed.data.questionId);
+  const question = await findQuestion(parsed.data.questionId);
   if (!question) {
     return NextResponse.json({ error: "question_not_found" }, { status: 404 });
   }

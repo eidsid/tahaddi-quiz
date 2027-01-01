@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getQuestionById } from "@/data/helpers";
+import { getQuestionsSnapshot } from "@/lib/questions-source";
 import { saveGameSession } from "@/lib/db";
 import { coinsForCorrect, XP_PER_CORRECT } from "@/lib/economy";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
@@ -67,6 +67,9 @@ export async function POST(request: Request) {
   let correctCount = 0;
   let flaggedFastAnswers = 0;
 
+  const { questions } = await getQuestionsSnapshot();
+  const questionsById = new Map(questions.map((q) => [q.id, q]));
+
   const breakdown = parsed.data.answers.map((entry) => {
     if (!allowedIds.has(entry.questionId) || seenInSubmission.has(entry.questionId)) {
       return {
@@ -77,7 +80,7 @@ export async function POST(request: Request) {
     }
     seenInSubmission.add(entry.questionId);
 
-    const question = getQuestionById(entry.questionId);
+    const question = questionsById.get(entry.questionId);
     if (!question) {
       return {
         questionId: entry.questionId,

@@ -1,5 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { QUESTIONS } from "@/data/questions";
 import { sanitizeSiteSettings, type SiteSettings } from "./site-settings";
+import type { Question } from "./types";
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -40,6 +42,20 @@ const SCHEMA_STATEMENTS = [
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS questions (
+    id TEXT PRIMARY KEY,
+    category TEXT NOT NULL,
+    difficulty TEXT NOT NULL,
+    text TEXT NOT NULL,
+    options TEXT NOT NULL,
+    correct_index INTEGER NOT NULL CHECK (correct_index BETWEEN 0 AND 3),
+    explanation TEXT NOT NULL,
+    hint TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_questions_active ON questions (active, category)`,
 ];
 
 let schemaReady: Promise<D1DatabaseLike | null> | null = null;
@@ -280,6 +296,191 @@ export async function getAdminOverview(): Promise<AdminOverview | null> {
       })
     );
     return null;
+  }
+}
+
+interface QuestionRow {
+  id: string;
+  category: string;
+  difficulty: string;
+  text: string;
+  options: string;
+  correct_index: number;
+  explanation: string;
+  hint: string | null;
+}
+
+function parseQuestionRow(row: QuestionRow): Question | null {
+  try {
+    const options = JSON.parse(row.options) as unknown;
+    if (
+      !Array.isArray(options) ||
+      options.length !== 4 ||
+      options.some((option) => typeof option !== "string")
+    ) {
+      return null;
+    }
+    if (!Number.isInteger(row.correct_index) || row.correct_index < 0 || row.correct_index > 3) {
+      return null;
+    }
+    return {
+      id: row.id,
+      category: row.category as Question["category"],
+      difficulty: row.difficulty as Question["difficulty"],
+      text: row.text,
+      options: options as [string, string, string, string],
+      correctIndex: row.correct_index as Question["correctIndex"],
+      explanation: row.explanation,
+      ...(row.hint ? { hint: row.hint } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const QUESTION_INSERT_SQL = `INSERT OR IGNORE INTO questions
+    (id, category, difficulty, text, options, correct_index, explanation, hint)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+
+const SEED_CHUNK_SIZE = 40;
+
+async function seedQuestionsIfNeeded(db: D1DatabaseLike): Promise<boolean> {
+  const countResult = await db
+    .prepare("SELECT COUNT(*) AS total FROM questions")
+    .all<{ total?: number }>();
+  const total = Number(countResult.results?.[0]?.total ?? 0);
+  if (total > 0) return true;
+
+  for (let i = 0; i < QUESTIONS.length; i += SEED_CHUNK_SIZE) {
+    const chunk = QUESTIONS.slice(i, i + SEED_CHUNK_SIZE);
+    await db.batch(
+      chunk.map((q) =>
+        db
+          .prepare(QUESTION_INSERT_SQL)
+          .bind(
+            q.id,
+            q.category,
+            q.difficulty,
+            q.text,
+            JSON.stringify(q.options),
+            q.correctIndex,
+            q.explanation,
+            q.hint ?? null
+          )
+      )
+    );
+  }
+  console.info(JSON.stringify({ event: "questions_seeded", count: QUESTIONS.length }));
+  return true;
+}
+
+let questionsSeedPromise: Promise<boolean> | null = null;
+
+/** Loads active questions from D1 (seeding the table from the bundled bank once). */
+export async function loadQuestions(): Promise<Question[] | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    if (!questionsSeedPromise) {
+      questionsSeedPromise = seedQuestionsIfNeeded(db).catch((error) => {
+        console.error(
+          JSON.stringify({
+            event: "questions_seed_failed",
+            message: error instanceof Error ? error.message : "unknown_error",
+          })
+        );
+        return false;
+      });
+    }
+    const seeded = await questionsSeedPromise;
+    if (!seeded) {
+      questionsSeedPromise = null;
+      return null;
+    }
+    const result = await db
+      .prepare(
+        `SELECT id, category, difficulty, text, options, correct_index, explanation, hint
+         FROM questions
+         WHERE active = 1
+         ORDER BY rowid ASC`
+      )
+      .all<QuestionRow>();
+    const rows = result.results ?? [];
+    return rows.map(parseQuestionRow).filter((q): q is Question => q !== null);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "questions_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function upsertQuestion(question: Question): Promise<SiteSettingsWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare(
+        `INSERT INTO questions
+           (id, category, difficulty, text, options, correct_index, explanation, hint, active, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           category = excluded.category,
+           difficulty = excluded.difficulty,
+           text = excluded.text,
+           options = excluded.options,
+           correct_index = excluded.correct_index,
+           explanation = excluded.explanation,
+           hint = excluded.hint,
+           active = 1,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        question.id,
+        question.category,
+        question.difficulty,
+        question.text,
+        JSON.stringify(question.options),
+        question.correctIndex,
+        question.explanation,
+        question.hint ?? null,
+        new Date().toISOString()
+      )
+      .run();
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "question_write_failed",
+        questionId: question.id,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+export async function deactivateQuestion(id: string): Promise<SiteSettingsWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare("UPDATE questions SET active = 0, updated_at = ? WHERE id = ?")
+      .bind(new Date().toISOString(), id)
+      .run();
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "question_deactivate_failed",
+        questionId: id,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
   }
 }
 

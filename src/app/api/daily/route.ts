@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { getDailyQuestion, toPublicQuestion } from "@/data/helpers";
+import { toPublicQuestion } from "@/data/helpers";
+import { getDailyQuestionFromSource } from "@/lib/questions-source";
 import { getTodayKey } from "@/lib/economy";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const stripAnswers = url.searchParams.get("mode") === "public";
   const dateKey = getTodayKey();
-  const question = getDailyQuestion(dateKey);
+  const question = await getDailyQuestionFromSource(dateKey);
 
   return NextResponse.json(
     {

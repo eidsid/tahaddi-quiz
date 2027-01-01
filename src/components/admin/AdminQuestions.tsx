@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Download, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Download, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { QUESTIONS } from "@/data/questions";
 import { CATEGORIES, CATEGORY_MAP } from "@/lib/categories";
 import type { CategoryId, Difficulty, Question } from "@/lib/types";
@@ -12,8 +12,11 @@ const DIFF_LABELS: Record<Difficulty, string> = {
   hard: "صعب",
 };
 
-export function AdminQuestions() {
+export function AdminQuestions({ token }: { token: string }) {
   const [items, setItems] = useState<Question[]>(() => [...QUESTIONS]);
+  const [source, setSource] = useState<"database" | "static" | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [filterCat, setFilterCat] = useState<CategoryId | "all">("all");
   const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
@@ -25,6 +28,34 @@ export function AdminQuestions() {
   const [newCorrect, setNewCorrect] = useState<0 | 1 | 2 | 3>(0);
   const [newExp, setNewExp] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedbackKind, setFeedbackKind] = useState<"ok" | "error">("ok");
+
+  const loadQuestions = useCallback(async () => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/questions", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          questions?: Question[];
+          source?: "database" | "static";
+        };
+        if (Array.isArray(data.questions)) setItems(data.questions);
+        if (data.source) setSource(data.source);
+      }
+    } catch {
+      // Keep the bundled bank when the request fails.
+    } finally {
+      setLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    queueMicrotask(() => void loadQuestions());
+  }, [loadQuestions]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -47,9 +78,10 @@ export function AdminQuestions() {
     return map;
   }, [items]);
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newText.trim() || newOpts.some((o) => !o.trim()) || !newExp.trim()) {
+      setFeedbackKind("error");
       setFeedback("برجاء إكمال نص السؤال وجميع الاختيارات والشرح.");
       return;
     }
@@ -62,12 +94,61 @@ export function AdminQuestions() {
       correctIndex: newCorrect,
       explanation: newExp.trim(),
     };
-    setItems((prev) => [nextItem, ...prev]);
-    setNewText("");
-    setNewOpts(["", "", "", ""]);
-    setNewExp("");
-    setShowAdd(false);
-    setFeedback("تمت إضافة السؤال للمسودة المحلية — استخدم زر التصدير لحفظ JSON.");
+
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/questions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(nextItem),
+      });
+      const data = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        setFeedbackKind("error");
+        setFeedback(data?.message || "تعذر حفظ السؤال في قاعدة البيانات.");
+        return;
+      }
+      setItems((prev) => [nextItem, ...prev]);
+      setSource("database");
+      setNewText("");
+      setNewOpts(["", "", "", ""]);
+      setNewExp("");
+      setShowAdd(false);
+      setFeedbackKind("ok");
+      setFeedback("تم حفظ السؤال في قاعدة البيانات وأصبح متاحاً في الموقع.");
+    } catch {
+      setFeedbackKind("error");
+      setFeedback("تعذر الاتصال بالخادم. جرّب مرة أخرى.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/admin/questions?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        setFeedbackKind("error");
+        setFeedback(data?.message || "تعذر حذف السؤال من قاعدة البيانات.");
+        return;
+      }
+      setItems((prev) => prev.filter((item) => item.id !== id));
+      setFeedbackKind("ok");
+      setFeedback(`تم حذف السؤال ${id} من قاعدة البيانات.`);
+    } catch {
+      setFeedbackKind("error");
+      setFeedback("تعذر الاتصال بالخادم. جرّب مرة أخرى.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleExport = () => {
@@ -86,10 +167,26 @@ export function AdminQuestions() {
     <>
       <div className="section-heading" style={{ flexWrap: "wrap", gap: 10 }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: "1.25rem" }}>بنك الأسئلة (مسودة محلية)</h2>
-          <span>إجمالي البنك الحالي: {items.length} سؤال</span>
+          <h2 style={{ margin: 0, fontSize: "1.25rem" }}>بنك الأسئلة</h2>
+          <span>
+            إجمالي البنك الحالي: {items.length} سؤال — المصدر:{" "}
+            {source === "database"
+              ? "قاعدة البيانات"
+              : source === "static"
+                ? "النسخة الاحتياطية داخل الكود"
+                : "جاري التحديد..."}
+          </span>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => void loadQuestions()}
+            disabled={loading}
+          >
+            <RefreshCw size={17} />
+            {loading ? "جاري التحديث..." : "تحديث"}
+          </button>
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -106,17 +203,25 @@ export function AdminQuestions() {
       </div>
 
       <p className="admin-note">
-        التعديلات هنا مسودة على المتصفح للتجربة والتصدير فقط ولا تُحفظ في الموقع. لإضافة أسئلة بشكل دائم
-        عدّل <code>src/data/questions.ts</code> وافتح Pull Request.
+        الأسئلة محفوظة في جدول <code>questions</code> على قاعدة البيانات D1، ويتم نقل البنك
+        تلقائياً لأول مرة. الإضافة والحذف هنا يُطبّقان مباشرة على قاعدة البيانات ويظهران في الموقع.
       </p>
 
       {feedback && (
-        <p style={{ margin: "12px 0", fontWeight: 700, color: "var(--primary)" }}>{feedback}</p>
+        <p
+          style={{
+            margin: "12px 0",
+            fontWeight: 700,
+            color: feedbackKind === "ok" ? "var(--primary)" : "var(--danger)",
+          }}
+        >
+          {feedback}
+        </p>
       )}
 
       {showAdd && (
         <form onSubmit={handleAdd} className="doc-card" style={{ marginTop: 12 }}>
-          <h3 style={{ marginTop: 0 }}>إضافة سؤال جديد للمسودة</h3>
+          <h3 style={{ marginTop: 0 }}>إضافة سؤال جديد</h3>
           <div className="settings-group">
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <select
@@ -183,8 +288,8 @@ export function AdminQuestions() {
             />
 
             <div className="btn-row">
-              <button type="submit" className="btn btn-primary btn-sm">
-                حفظ في المسودة
+              <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+                {saving ? "جاري الحفظ..." : "حفظ في قاعدة البيانات"}
               </button>
               <button
                 type="button"
@@ -251,7 +356,8 @@ export function AdminQuestions() {
                     type="button"
                     className="icon-btn"
                     style={{ width: 38, height: 38 }}
-                    onClick={() => setItems((prev) => prev.filter((item) => item.id !== q.id))}
+                    onClick={() => void handleDelete(q.id)}
+                    disabled={saving}
                     aria-label={`حذف السؤال ${q.id}`}
                   >
                     <Trash2 size={16} color="var(--danger)" />
