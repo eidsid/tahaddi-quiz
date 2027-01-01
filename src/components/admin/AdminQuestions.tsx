@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Download, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { QUESTIONS } from "@/data/questions";
 import { CATEGORIES, CATEGORY_MAP } from "@/lib/categories";
 import type { CategoryId, Difficulty, Question } from "@/lib/types";
@@ -35,6 +35,14 @@ export function AdminQuestions({
   const [newExp, setNewExp] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackKind, setFeedbackKind] = useState<"ok" | "error">("ok");
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [editOpts, setEditOpts] = useState<[string, string, string, string]>(["", "", "", ""]);
+  const [editCorrect, setEditCorrect] = useState<0 | 1 | 2 | 3>(0);
+  const [editExp, setEditExp] = useState("");
+  const [editHint, setEditHint] = useState("");
+  const editFormRef = useRef<HTMLFormElement>(null);
 
   const loadQuestions = useCallback(async () => {
     if (!token) return;
@@ -133,6 +141,78 @@ export function AdminQuestions({
     }
   };
 
+  const startEdit = (q: Question) => {
+    setEditingId(q.id);
+    setEditText(q.text);
+    setEditOpts([q.options[0], q.options[1], q.options[2], q.options[3]]);
+    setEditCorrect(q.correctIndex);
+    setEditExp(q.explanation);
+    setEditHint(q.hint ?? "");
+    setShowAdd(false);
+    setFeedback(null);
+    window.requestAnimationFrame(() => {
+      editFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
+  const handleEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingId) return;
+    const target = items.find((item) => item.id === editingId);
+    if (!target) {
+      setEditingId(null);
+      return;
+    }
+    if (!editText.trim() || editOpts.some((o) => !o.trim()) || !editExp.trim()) {
+      setFeedbackKind("error");
+      setFeedback("برجاء إكمال نص السؤال وجميع الاختيارات والشرح.");
+      return;
+    }
+    const hint = editHint.trim();
+    const updated: Question = {
+      ...target,
+      text: editText.trim(),
+      options: [
+        editOpts[0].trim(),
+        editOpts[1].trim(),
+        editOpts[2].trim(),
+        editOpts[3].trim(),
+      ],
+      correctIndex: editCorrect,
+      explanation: editExp.trim(),
+      ...(hint ? { hint } : {}),
+    };
+    if (!hint) delete updated.hint;
+
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/questions", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(updated),
+      });
+      const data = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        setFeedbackKind("error");
+        setFeedback(data?.message || "تعذر حفظ التعديل في قاعدة البيانات.");
+        return;
+      }
+      setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setSource("database");
+      setEditingId(null);
+      setFeedbackKind("ok");
+      setFeedback(`تم حفظ تعديل السؤال ${updated.id} وأصبح التعديل ظاهراً في الموقع.`);
+    } catch {
+      setFeedbackKind("error");
+      setFeedback("تعذر الاتصال بالخادم. جرّب مرة أخرى.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleDelete = async (id: string) => {
     const target = items.find((item) => item.id === id);
     const label = target?.text
@@ -215,7 +295,7 @@ export function AdminQuestions({
 
       <p className="admin-note">
         الأسئلة محفوظة في جدول <code>questions</code> على قاعدة البيانات D1، ويتم نقل البنك
-        تلقائياً لأول مرة. الإضافة والحذف هنا يُطبّقان مباشرة على قاعدة البيانات ويظهران في الموقع.
+        تلقائياً لأول مرة. الإضافة والتعديل والحذف هنا تُطبّق مباشرة على قاعدة البيانات وتظهر في الموقع.
       </p>
 
       {feedback && (
@@ -314,6 +394,103 @@ export function AdminQuestions({
         </form>
       )}
 
+      {editingId && (
+        <form
+          ref={editFormRef}
+          onSubmit={handleEdit}
+          className="doc-card"
+          style={{ marginTop: 12 }}
+          id="admin-question-edit-form"
+        >
+          <h3 style={{ marginTop: 0 }}>تعديل السؤال <code>{editingId}</code></h3>
+          <div className="settings-group">
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.84rem", fontWeight: 700 }}>
+              نص السؤال
+              <input
+                id="edit-question-text"
+                className="form-input"
+                placeholder="نص السؤال..."
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+              />
+            </label>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              {[0, 1, 2, 3].map((idx) => (
+                <input
+                  key={idx}
+                  id={`edit-question-option-${idx}`}
+                  className="form-input"
+                  placeholder={`الاختيار ${idx + 1}${editCorrect === idx ? " (الصحيح)" : ""}`}
+                  value={editOpts[idx]}
+                  onChange={(e) => {
+                    const copy = [...editOpts] as [string, string, string, string];
+                    copy[idx] = e.target.value;
+                    setEditOpts(copy);
+                  }}
+                />
+              ))}
+            </div>
+
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.84rem", fontWeight: 700 }}>
+              الإجابة الصحيحة
+              <select
+                id="edit-question-correct"
+                className="form-select"
+                value={editCorrect}
+                onChange={(e) => setEditCorrect(Number(e.target.value) as 0 | 1 | 2 | 3)}
+              >
+                <option value={0}>الاختيار 1</option>
+                <option value={1}>الاختيار 2</option>
+                <option value={2}>الاختيار 3</option>
+                <option value={3}>الاختيار 4</option>
+              </select>
+            </label>
+
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.84rem", fontWeight: 700 }}>
+              الشرح
+              <textarea
+                id="edit-question-explanation"
+                className="form-textarea"
+                placeholder="شرح قصير ومفيد يظهر بعد الإجابة..."
+                value={editExp}
+                onChange={(e) => setEditExp(e.target.value)}
+              />
+            </label>
+
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.84rem", fontWeight: 700 }}>
+              التلميح (اختياري)
+              <input
+                id="edit-question-hint"
+                className="form-input"
+                placeholder="تلميح يظهر عند استخدام مساعدة التلميح..."
+                value={editHint}
+                onChange={(e) => setEditHint(e.target.value)}
+              />
+            </label>
+
+            <div className="btn-row">
+              <button
+                type="submit"
+                id="edit-question-save"
+                className="btn btn-primary btn-sm"
+                disabled={saving}
+              >
+                {saving ? "جاري الحفظ..." : "حفظ التعديل"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setEditingId(null)}
+                disabled={saving}
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
       <div className="admin-filter-row">
         <input
           className="form-input"
@@ -346,7 +523,7 @@ export function AdminQuestions({
               <th>التصنيف</th>
               <th>الصعوبة</th>
               <th>السؤال والإجابة الصحيحة</th>
-              <th>حذف</th>
+              <th>إجراءات</th>
             </tr>
           </thead>
           <tbody>
@@ -364,16 +541,29 @@ export function AdminQuestions({
                   </div>
                 </td>
                 <td>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 38, height: 38 }}
-                    onClick={() => void handleDelete(q.id)}
-                    disabled={saving}
-                    aria-label={`حذف السؤال ${q.id}`}
-                  >
-                    <Trash2 size={16} color="var(--danger)" />
-                  </button>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <button
+                      type="button"
+                      id={`edit-question-${q.id}`}
+                      className="icon-btn"
+                      style={{ width: 38, height: 38 }}
+                      onClick={() => startEdit(q)}
+                      disabled={saving}
+                      aria-label={`تعديل السؤال ${q.id}`}
+                    >
+                      <Pencil size={16} color="var(--primary)" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 38, height: 38 }}
+                      onClick={() => void handleDelete(q.id)}
+                      disabled={saving}
+                      aria-label={`حذف السؤال ${q.id}`}
+                    >
+                      <Trash2 size={16} color="var(--danger)" />
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
