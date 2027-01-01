@@ -116,7 +116,7 @@ export function AdminAuditPanel({ token }: { token: string }) {
                   <td style={{ whiteSpace: "nowrap" }}>{formatDate(entry.created_at)}</td>
                   <td dir="ltr">{entry.actor}</td>
                   <td>{ACTION_LABELS[entry.action] ?? entry.action}</td>
-                  <td>
+                  <td style={{ minWidth: 130 }}>
                     {entry.entity_type || entry.entity_id ? (
                       <>
                         <code>{entry.entity_type || "—"}</code>
@@ -130,8 +130,17 @@ export function AdminAuditPanel({ token }: { token: string }) {
                       "—"
                     )}
                   </td>
-                  <td style={{ maxWidth: 320, wordBreak: "break-word" }}>
-                    {entry.details ? <code style={{ fontSize: "0.76rem" }}>{entry.details}</code> : "—"}
+                  <td style={{ minWidth: 240, maxWidth: 360, textAlign: "left" }}>
+                    {entry.details ? (
+                      <code
+                        dir="ltr"
+                        style={{ fontSize: "0.76rem", wordBreak: "break-word", overflowWrap: "anywhere" }}
+                      >
+                        {entry.details}
+                      </code>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                 </tr>
               ))}
