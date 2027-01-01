@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
-import Script from "next/script";
-import { getAdsConfig } from "@/lib/ads";
+import { SiteSettingsProvider } from "@/components/SiteSettingsProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -50,29 +49,20 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const ads = getAdsConfig();
   return (
     <html lang="ar" dir="rtl" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body>
-        {ads.enabled && (
-          <Script
-            id="google-adsense"
-            async
-            strategy="afterInteractive"
-            crossOrigin="anonymous"
-            src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(ads.clientId)}`}
-          />
-        )}
         <div className="app-shell">
-          {children}
+          <SiteSettingsProvider>{children}</SiteSettingsProvider>
           <footer className="site-footer">
             <div className="footer-inner">
               <div className="footer-links">
                 <Link href="/">الرئيسية</Link>
                 <Link href="/about">من نحن</Link>
+                <Link href="/faq">الأسئلة الشائعة</Link>
                 <Link href="/privacy">سياسة الخصوصية</Link>
                 <Link href="/terms">شروط الاستخدام</Link>
                 <Link href="/contact">تواصل معنا</Link>

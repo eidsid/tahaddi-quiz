@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getQuestionById } from "@/data/helpers";
-import { COINS_PER_CORRECT, XP_PER_CORRECT } from "@/lib/economy";
+import { getQuestionsSnapshot } from "@/lib/questions-source";
+import { saveGameSession } from "@/lib/db";
+import { coinsForCorrect, XP_PER_CORRECT } from "@/lib/economy";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { extractClientIp, hashClientIp, verifySessionToken } from "@/lib/security";
 import { verifySessionSchema } from "@/lib/validation";
@@ -66,6 +67,9 @@ export async function POST(request: Request) {
   let correctCount = 0;
   let flaggedFastAnswers = 0;
 
+  const { questions } = await getQuestionsSnapshot();
+  const questionsById = new Map(questions.map((q) => [q.id, q]));
+
   const breakdown = parsed.data.answers.map((entry) => {
     if (!allowedIds.has(entry.questionId) || seenInSubmission.has(entry.questionId)) {
       return {
@@ -76,7 +80,7 @@ export async function POST(request: Request) {
     }
     seenInSubmission.add(entry.questionId);
 
-    const question = getQuestionById(entry.questionId);
+    const question = questionsById.get(entry.questionId);
     if (!question) {
       return {
         questionId: entry.questionId,
@@ -103,6 +107,18 @@ export async function POST(request: Request) {
 
   const total = verified.payload.qids.length;
   const scorePct = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+  const suspiciousTiming = flaggedFastAnswers >= Math.max(2, Math.ceil(total / 2));
+
+  const stored = await saveGameSession({
+    id: verified.payload.sid,
+    mode: verified.payload.mode,
+    questionIds: verified.payload.qids,
+    correctCount,
+    totalCount: total,
+    scorePct,
+    suspicious: suspiciousTiming,
+    startedAt: verified.payload.iat,
+  });
 
   return NextResponse.json(
     {
@@ -113,9 +129,10 @@ export async function POST(request: Request) {
       correctCount,
       wrongCount: Math.max(0, total - correctCount),
       scorePct,
-      coinsEarned: correctCount * COINS_PER_CORRECT,
+      coinsEarned: correctCount * coinsForCorrect(verified.payload.mode),
       xpEarned: correctCount * XP_PER_CORRECT,
-      suspiciousTiming: flaggedFastAnswers >= Math.max(2, Math.ceil(total / 2)),
+      suspiciousTiming,
+      persisted: stored === "database",
       breakdown,
     },
     {

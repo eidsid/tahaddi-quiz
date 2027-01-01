@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { QUESTIONS } from "@/data/questions";
 import { toPublicQuestion } from "@/data/helpers";
 import { VALID_CATEGORY_IDS } from "@/lib/categories";
+import { getQuestionsSnapshot } from "@/lib/questions-source";
 
 export async function GET(
   request: Request,
@@ -19,10 +19,11 @@ export async function GET(
   // Competitive mode can pass ?mode=public to strip correctIndex & explanation from edge payload
   const stripAnswers = url.searchParams.get("mode") === "public";
 
+  const { questions } = await getQuestionsSnapshot();
   const filtered =
     normalized === "all"
-      ? QUESTIONS
-      : QUESTIONS.filter((q) => q.category === normalized);
+      ? questions
+      : questions.filter((q) => q.category === normalized);
 
   const payload = {
     category: normalized,

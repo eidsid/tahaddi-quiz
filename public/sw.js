@@ -1,5 +1,5 @@
-const CACHE_NAME = "tahaddi-static-v1";
-const PRECACHE_URLS = ["/", "/about", "/privacy", "/terms", "/contact", "/icons/icon-512.jpg"];
+const CACHE_NAME = "tahaddi-static-v2";
+const PRECACHE_URLS = ["/", "/about", "/faq", "/privacy", "/terms", "/contact", "/icons/icon-512.jpg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

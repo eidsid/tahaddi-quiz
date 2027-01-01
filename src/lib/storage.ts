@@ -7,7 +7,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   soundEnabled: true,
   theme: "auto",
   largeText: false,
-  ttsEnabled: false,
+  ttsEnabled: true,
   ttsVoiceName: "",
   ttsRate: "normal",
   ttsReadMode: "question",

@@ -12,9 +12,7 @@ import {
   SkipForward,
   X,
 } from "lucide-react";
-import { LIFELINES, MAX_ADS_PER_DAY } from "@/lib/economy";
-import { getAdsConfig, isRewardedAdEnabled } from "@/lib/ads";
-import { AdBanner } from "@/components/AdBanner";
+import { LIFELINES } from "@/lib/economy";
 import type { GameMode, LifelineId, UserProgress } from "@/lib/types";
 
 interface StoreSheetProps {
@@ -22,6 +20,9 @@ interface StoreSheetProps {
   mode: GameMode;
   progress: UserProgress;
   highlightLifeline?: LifelineId | null;
+  adsEnabled: boolean;
+  adsPerDay: number;
+  adDurationSeconds: number;
   onClose: () => void;
   onBuy: (id: LifelineId) => void;
   onWatchAdReward: (id: LifelineId) => void;
@@ -47,6 +48,9 @@ export function StoreSheet({
   mode,
   progress,
   highlightLifeline,
+  adsEnabled,
+  adsPerDay,
+  adDurationSeconds,
   onClose,
   onBuy,
   onWatchAdReward,
@@ -86,7 +90,10 @@ export function StoreSheet({
   if (!open) return null;
 
   const isLocked = mode === "challenge";
-  const remainingAds = Math.max(0, MAX_ADS_PER_DAY - progress.adsWatchedToday);
+  const remainingAds = Math.max(
+    0,
+    (adsEnabled ? adsPerDay : 0) - progress.adsWatchedToday
+  );
   const rewardTarget: LifelineId = highlightLifeline ?? "fifty";
 
   return (
@@ -186,43 +193,34 @@ export function StoreSheet({
               })}
             </div>
 
-            <div className="store-ad-card">
-              <div>
-                <strong style={{ fontSize: "0.92rem", display: "flex", alignItems: "center", gap: 6 }}>
-                  <PlayCircle size={18} color="var(--primary)" aria-hidden="true" />
-                  {isRewardedAdEnabled()
-                    ? "مساعدة مجانية بإعلان"
-                    : "مساعدة مجانية بإعلان (تجريبي)"}
-                </strong>
-                <small>
-                  {adCountdown !== null
-                    ? isRewardedAdEnabled()
+            {adsEnabled && (
+              <div className="store-ad-card">
+                <div>
+                  <strong style={{ fontSize: "0.92rem", display: "flex", alignItems: "center", gap: 6 }}>
+                    <PlayCircle size={18} color="var(--primary)" aria-hidden="true" />
+                    مساعدة مجانية بإعلان
+                  </strong>
+                  <small>
+                    {adCountdown !== null
                       ? `جاري عرض الإعلان... ${adCountdown} ث`
-                      : `جاري عرض الإعلان التجريبي... ${adCountdown} ث`
-                    : remainingAds > 0
-                      ? `متاح ${remainingAds} مرات اليوم — يضيف +1 فوراً`
-                      : "وصلت للحد اليومي للإعلانات المجانية"}
-                </small>
+                      : remainingAds > 0
+                        ? `متاح ${remainingAds} مرات اليوم — يضيف +1 فوراً`
+                        : "وصلت للحد اليومي للإعلانات المجانية"}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  id="store-watch-ad-btn"
+                  className="btn btn-accent btn-sm"
+                  disabled={remainingAds <= 0 || adCountdown !== null}
+                  onClick={() => {
+                    setAdTarget(rewardTarget);
+                    setAdCountdown(adDurationSeconds);
+                  }}
+                >
+                  {adCountdown !== null ? `${adCountdown}ث` : "شاهد"}
+                </button>
               </div>
-              <button
-                type="button"
-                id="store-watch-ad-btn"
-                className="btn btn-accent btn-sm"
-                disabled={remainingAds <= 0 || adCountdown !== null}
-                onClick={() => {
-                  setAdTarget(rewardTarget);
-                  setAdCountdown(5);
-                }}
-              >
-                {adCountdown !== null ? `${adCountdown}ث` : "شاهد"}
-              </button>
-            </div>
-            {adCountdown !== null && isRewardedAdEnabled() && (
-              <AdBanner
-                slotId={getAdsConfig().rewardedSlotId}
-                format="rectangle"
-                ariaLabel="إعلان المكافأة"
-              />
             )}
           </>
         )}

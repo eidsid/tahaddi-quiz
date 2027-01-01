@@ -43,14 +43,13 @@ import {
   selectRoundQuestions,
 } from "@/data/helpers";
 import { QUESTIONS } from "@/data/questions";
-import { AdBanner } from "@/components/AdBanner";
 import { BADGES, evaluateNewBadges } from "@/lib/badges";
 import { CATEGORIES, CATEGORY_MAP } from "@/lib/categories";
 import {
   applyDailyRenewals,
   buildSmartHint,
   canStartDailyQuestion,
-  COINS_PER_CORRECT,
+  coinsForCorrect,
   computeNextStreak,
   createChallengeLifelines,
   getLevelInfo,
@@ -91,6 +90,7 @@ import { ReportModal } from "./ReportModal";
 import { ResultSheet } from "./ResultSheet";
 import { SettingsModal } from "./SettingsModal";
 import { ShareCard } from "./ShareCard";
+import { useSiteSettings } from "./SiteSettingsProvider";
 import { StoreSheet } from "./StoreSheet";
 
 type Screen = "home" | "play" | "result" | "badges";
@@ -160,6 +160,8 @@ function LifelineGlyph({ id, size = 18 }: { id: LifelineId; size?: number }) {
 }
 
 export function QuizApp() {
+  const siteSettings = useSiteSettings();
+  const adsSettings = siteSettings.ads;
   const [mounted, setMounted] = useState(false);
   const [progress, setProgress] = useState<UserProgress>(() => createDefaultProgress());
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
@@ -406,7 +408,7 @@ export function QuizApp() {
           ...prev,
           mistakeIds: Array.from(mistakeSet).slice(-200),
           seenQuestionIds: Array.from(seenSet).slice(-500),
-          coins: prev.coins + (isCorrect ? COINS_PER_CORRECT : 0),
+          coins: prev.coins + (isCorrect ? coinsForCorrect(activeMode) : 0),
           xp: prev.xp + (isCorrect ? XP_PER_CORRECT : 0),
           totalCorrect: prev.totalCorrect + (isCorrect ? 1 : 0),
           totalAnswered: prev.totalAnswered + (wasSkip ? 0 : 1),
@@ -567,7 +569,7 @@ export function QuizApp() {
       const total = Math.max(1, activeMode === "survival" ? finalRecords.length : roundQuestions.length);
       const correctCount = finalRecords.filter((r) => r.isCorrect).length;
       const scorePct = Math.round((correctCount / total) * 100);
-      const coinsEarned = correctCount * COINS_PER_CORRECT;
+      const coinsEarned = correctCount * coinsForCorrect(activeMode);
       const xpEarned = correctCount * XP_PER_CORRECT;
 
       const prevLevel = getLevelInfo(progress.xp - xpEarned).level;
@@ -772,10 +774,11 @@ export function QuizApp() {
 
   const handleAdReward = useCallback(
     (id: LifelineId) => {
-      const result = grantAdReward(progress, id);
+      if (!adsSettings.rewardedEnabled) return;
+      const result = grantAdReward(progress, id, getTodayKey(), adsSettings.perDay);
       if (result.ok) {
         persist((prev) => {
-          const latest = grantAdReward(prev, id);
+          const latest = grantAdReward(prev, id, getTodayKey(), adsSettings.perDay);
           return latest.ok ? latest.progress : prev;
         });
         playCoin(progress.settings.soundEnabled);
@@ -784,7 +787,7 @@ export function QuizApp() {
         showToast("وصلت للحد اليومي للإعلانات المجانية.");
       }
     },
-    [persist, progress, showToast]
+    [adsSettings.perDay, adsSettings.rewardedEnabled, persist, progress, showToast]
   );
 
   const updateSettings = (patch: Partial<UserSettings>) => {
@@ -931,7 +934,9 @@ export function QuizApp() {
                   <CalendarDays size={18} />
                 </span>
                 <strong>سؤال اليوم</strong>
-                <small>{dailyDoneToday ? "مكتمل اليوم ✓" : "سؤال واحد جديد"}</small>
+                <small>
+                  {dailyDoneToday ? "مكتمل اليوم ✓" : "سؤال واحد جديد • 50 عملة"}
+                </small>
               </button>
 
               <button
@@ -1313,6 +1318,7 @@ export function QuizApp() {
               timedOut={timedOut}
               correctAnswer={currentQuestion.options[currentQuestion.correctIndex]}
               explanation={currentQuestion.explanation}
+              coinsPerCorrect={coinsForCorrect(activeMode)}
               isLast={
                 currentIndex + 1 >= roundQuestions.length ||
                 (activeMode === "survival" && lives <= 0)
@@ -1447,8 +1453,23 @@ export function QuizApp() {
               </button>
             </div>
 
-            {/* Child-safe, non-intrusive ad slot reserved strictly on result screen */}
-            <AdBanner ariaLabel="مساحة إعلانية" />
+            {/* Child-safe, non-intrusive ad slot, controlled from the admin panel */}
+            {adsSettings.slotEnabled && (
+              <div className="safe-ad-slot" aria-label="مساحة إعلانية">
+                {adsSettings.slotUrl ? (
+                  <a
+                    href={adsSettings.slotUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    className="safe-ad-link"
+                  >
+                    {adsSettings.slotText || "مساحة إعلانية"}
+                  </a>
+                ) : (
+                  <span>{adsSettings.slotText || "مساحة إعلانية"}</span>
+                )}
+              </div>
+            )}
           </section>
         )}
 
@@ -1495,6 +1516,9 @@ export function QuizApp() {
         mode={activeMode}
         progress={progress}
         highlightLifeline={storeHighlight}
+        adsEnabled={adsSettings.rewardedEnabled}
+        adsPerDay={adsSettings.perDay}
+        adDurationSeconds={adsSettings.durationSeconds}
         onClose={() => setStoreOpen(false)}
         onBuy={handleBuyLifeline}
         onWatchAdReward={handleAdReward}

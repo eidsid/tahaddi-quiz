@@ -1,33 +1,18 @@
 import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV !== "production";
-const adsEnabled = process.env.NEXT_PUBLIC_ADS_ENABLED?.trim().toLowerCase() === "true";
 const allowedDevOrigins = process.env.NEXT_DEV_ALLOWED_ORIGINS
   ?.split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
-const adScriptHosts = adsEnabled
-  ? " https://pagead2.googlesyndication.com https://adservice.google.com https://www.googletagservices.com https://tpc.googlesyndication.com"
-  : "";
-const adFrameHosts = adsEnabled
-  ? " https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://www.google.com"
-  : "";
-const adConnectHosts = adsEnabled
-  ? " https://pagead2.googlesyndication.com https://adservice.google.com https://googleads.g.doubleclick.net https://ep1.adtrafficquality.google https://ep2.adtrafficquality.google"
-  : "";
-const adImgHosts = adsEnabled
-  ? " https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com"
-  : "";
-
 const cspDirectives = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}${adScriptHosts}`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
-  `img-src 'self' data: blob:${adImgHosts}`,
-  `connect-src 'self'${adConnectHosts}`,
-  ...(adsEnabled ? [`frame-src 'self'${adFrameHosts}`] : []),
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
