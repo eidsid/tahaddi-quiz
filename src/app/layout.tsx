@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import { SiteSettingsProvider } from "@/components/SiteSettingsProvider";
 import "./globals.css";
+import "./admin-tables.css";
 
 export const metadata: Metadata = {
   title: {
