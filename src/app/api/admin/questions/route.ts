@@ -5,58 +5,13 @@ import {
   getQuestionsSnapshot,
   invalidateQuestionsCache,
 } from "@/lib/questions-source";
-import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
-import { extractClientIp, hashClientIp, verifyAdminBearerToken } from "@/lib/security";
+import { authorizeAdmin, recordAdminAction } from "@/lib/admin-guard";
 import { adminQuestionSchema } from "@/lib/validation";
 
-const ADMIN_LIMIT_PER_MIN = 60;
 const QUESTION_ID_PATTERN = /^[a-z0-9_-]+$/i;
 
-function unauthorizedOrNotConfigured(
-  request: Request,
-  headers: Record<string, string>
-) {
-  if (!process.env.ADMIN_API_TOKEN?.trim()) {
-    return NextResponse.json(
-      { error: "admin_not_configured", message: "رمز الإدارة ADMIN_API_TOKEN غير مضبوط على الخادم." },
-      { status: 503, headers }
-    );
-  }
-  if (!verifyAdminBearerToken(request)) {
-    return NextResponse.json(
-      {
-        error: "unauthorized",
-        message: "يلزم تمرير رمز الإدارة الصحيح في ترويسة Authorization.",
-      },
-      { status: 401, headers }
-    );
-  }
-  return null;
-}
-
-async function authorize(request: Request, action: string) {
-  const ipHash = hashClientIp(extractClientIp(request));
-  const limit = await checkRateLimit(`admin:questions:${action}:${ipHash}`, ADMIN_LIMIT_PER_MIN, 60);
-  if (!limit.allowed) {
-    return {
-      response: NextResponse.json(
-        { error: "rate_limited" },
-        { status: 429, headers: rateLimitHeaders(limit, ADMIN_LIMIT_PER_MIN) }
-      ),
-      headers: rateLimitHeaders(limit, ADMIN_LIMIT_PER_MIN),
-    };
-  }
-  const headers: Record<string, string> = {
-    ...rateLimitHeaders(limit, ADMIN_LIMIT_PER_MIN),
-    "Cache-Control": "no-store",
-  };
-  const authError = unauthorizedOrNotConfigured(request, headers);
-  if (authError) return { response: authError, headers };
-  return { response: null, headers };
-}
-
 export async function GET(request: Request) {
-  const auth = await authorize(request, "get");
+  const auth = await authorizeAdmin(request, "questions:get");
   if (auth.response) return auth.response;
 
   const { questions, source } = await getQuestionsSnapshot();
@@ -73,7 +28,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await authorize(request, "post");
+  const auth = await authorizeAdmin(request, "questions:post");
   if (auth.response) return auth.response;
 
   let body: unknown;
@@ -108,6 +63,18 @@ export async function POST(request: Request) {
     );
   }
 
+  if (auth.actor) {
+    await recordAdminAction(request, auth.actor, {
+      action: "question.create",
+      entityType: "question",
+      entityId: parsed.data.id,
+      details: {
+        category: parsed.data.category,
+        difficulty: parsed.data.difficulty,
+      },
+    });
+  }
+
   invalidateQuestionsCache();
   return NextResponse.json(
     {
@@ -120,7 +87,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const auth = await authorize(request, "delete");
+  const auth = await authorizeAdmin(request, "questions:delete");
   if (auth.response) return auth.response;
 
   const id = new URL(request.url).searchParams.get("id")?.trim();
@@ -146,6 +113,14 @@ export async function DELETE(request: Request) {
       { error: "database_error", message: "تعذر حذف السؤال من قاعدة البيانات." },
       { status: 500, headers: auth.headers }
     );
+  }
+
+  if (auth.actor) {
+    await recordAdminAction(request, auth.actor, {
+      action: "question.delete",
+      entityType: "question",
+      entityId: id,
+    });
   }
 
   invalidateQuestionsCache();
