@@ -749,6 +749,28 @@ export async function updateAdmin(
   }
 }
 
+export type AdminDeleteResult = "database" | "unavailable" | "error" | "not_found";
+
+export async function deleteAdmin(id: string): Promise<AdminDeleteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db.prepare("DELETE FROM admin_sessions WHERE admin_id = ?").bind(id).run();
+    const result = await db.prepare("DELETE FROM admins WHERE id = ?").bind(id).run();
+    if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_delete_failed",
+        adminId: id,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
 export interface AdminSessionRecord {
   sessionId: string;
   adminId: string;
