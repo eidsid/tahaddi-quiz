@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowLeft, CheckCircle2, Coins, Flag, XCircle } from "lucide-react";
-import { COINS_PER_CORRECT } from "@/lib/economy";
 
 interface ResultSheetProps {
   visible: boolean;
@@ -9,6 +8,7 @@ interface ResultSheetProps {
   timedOut: boolean;
   correctAnswer: string;
   explanation: string;
+  coinsPerCorrect: number;
   isLast: boolean;
   onNext: () => void;
   onReport: () => void;
@@ -20,6 +20,7 @@ export function ResultSheet({
   timedOut,
   correctAnswer,
   explanation,
+  coinsPerCorrect,
   isLast,
   onNext,
   onReport,
@@ -47,7 +48,7 @@ export function ResultSheet({
           {isCorrect ? (
             <span className="stat-chip coins">
               <Coins size={15} aria-hidden="true" />
-              +{COINS_PER_CORRECT}
+              +{coinsPerCorrect}
             </span>
           ) : (
             <button

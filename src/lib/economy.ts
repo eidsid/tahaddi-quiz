@@ -60,8 +60,13 @@ export const LIFELINE_MAP: Record<LifelineId, LifelineMeta> = LIFELINES.reduce(
   {} as Record<LifelineId, LifelineMeta>
 );
 
-export const COINS_PER_CORRECT = 2;
+export const COINS_PER_CORRECT = 1;
+export const DAILY_COINS_PER_CORRECT = 50;
 export const XP_PER_CORRECT = 10;
+
+export function coinsForCorrect(mode: GameMode): number {
+  return mode === "daily" ? DAILY_COINS_PER_CORRECT : COINS_PER_CORRECT;
+}
 export const XP_PER_LEVEL = 100;
 export const MAX_ADS_PER_DAY = 3;
 export const WHEEL_REWARDS = [5, 10, 15, 20, 25, 30, 40, 50] as const;
@@ -161,10 +166,12 @@ export function purchaseLifeline(
 export function grantAdReward(
   progress: UserProgress,
   lifelineId: LifelineId,
-  todayKey = getTodayKey()
+  todayKey = getTodayKey(),
+  maxAdsPerDay: number = MAX_ADS_PER_DAY
 ): { ok: true; progress: UserProgress } | { ok: false; reason: "daily_limit_reached" } {
   const renewed = applyDailyRenewals(progress, todayKey);
-  if (renewed.adsWatchedToday >= MAX_ADS_PER_DAY) {
+  const dailyCap = Math.max(0, Math.floor(maxAdsPerDay));
+  if (renewed.adsWatchedToday >= dailyCap) {
     return { ok: false, reason: "daily_limit_reached" };
   }
 
