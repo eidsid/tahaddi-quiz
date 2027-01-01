@@ -11,8 +11,8 @@ Cloudflare Edge (CDN + WAF + DDoS + Bot Control)
         │
         ├── 85%+ قراءات تُخدم مباشرة من الكاش (لا تصل للسيرفر أصلاً):
         │     • /               (Static / Cached HTML)
-        │     • /api/packs/*    (ETag + s-maxage=3600 + stale-while-revalidate)
-        │     • /api/daily      (Cached daily question)
+        │     • /api/packs/*    (ETag + must-revalidate so edits show immediately)
+        │     • /api/daily      (ETag + must-revalidate daily question)
         │     • /icons/*        (Immutable 1 year)
         │
         └── <15% عمليات كتابة/تحقق تصل لتطبيق Next.js (Standalone Containers):
@@ -36,7 +36,7 @@ Cloudflare Edge (CDN + WAF + DDoS + Bot Control)
 | **3. الحملات والذروة** | ملايين الزيارات | Cloudflare Pro/Business + Read Replicas + طابور كتابة غير متزامن للنتائج + اختبار `k6` مسبق |
 
 ## قرار مهم بشأن الإجابات في الكاش
-- في **اللعب العادي**، تُحمَّل حزمة الأسئلة مرة واحدة من الـ CDN ويعمل اللعب بسرعة فائقة على جهاز اللاعب (طلب واحد بدل 10 طلبات).
+- في **اللعب العادي**، تُحمَّل حزمة الأسئلة مرة واحدة من الـ CDN ويعمل اللعب بسرعة فائقة على جهاز اللاعب (طلب واحد بدل 10 طلبات).
 - في **التحديات التنافسية ولوحة المتصدرين**، مرّر `?mode=public` لحجب `correctIndex` و`explanation` من حزمة الأسئلة، وتُحتسب النتيجة **حصرياً على السيرفر** عبر `/api/sessions/verify` باستخدام توكن موقع بـ `HMAC-SHA256`.
 
 ## اختبار الضغط قبل أي إطلاق كبير
