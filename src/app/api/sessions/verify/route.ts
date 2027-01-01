@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getQuestionById } from "@/data/helpers";
 import { saveGameSession } from "@/lib/db";
-import { COINS_PER_CORRECT, XP_PER_CORRECT } from "@/lib/economy";
+import { coinsForCorrect, XP_PER_CORRECT } from "@/lib/economy";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { extractClientIp, hashClientIp, verifySessionToken } from "@/lib/security";
 import { verifySessionSchema } from "@/lib/validation";
@@ -126,7 +126,7 @@ export async function POST(request: Request) {
       correctCount,
       wrongCount: Math.max(0, total - correctCount),
       scorePct,
-      coinsEarned: correctCount * COINS_PER_CORRECT,
+      coinsEarned: correctCount * coinsForCorrect(verified.payload.mode),
       xpEarned: correctCount * XP_PER_CORRECT,
       suspiciousTiming,
       persisted: stored === "database",

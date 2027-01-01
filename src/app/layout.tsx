@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { SiteSettingsProvider } from "@/components/SiteSettingsProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -55,12 +56,13 @@ export default function RootLayout({
       </head>
       <body>
         <div className="app-shell">
-          {children}
+          <SiteSettingsProvider>{children}</SiteSettingsProvider>
           <footer className="site-footer">
             <div className="footer-inner">
               <div className="footer-links">
                 <Link href="/">الرئيسية</Link>
                 <Link href="/about">من نحن</Link>
+                <Link href="/faq">الأسئلة الشائعة</Link>
                 <Link href="/privacy">سياسة الخصوصية</Link>
                 <Link href="/terms">شروط الاستخدام</Link>
                 <Link href="/contact">تواصل معنا</Link>

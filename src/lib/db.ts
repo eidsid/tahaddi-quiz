@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { sanitizeSiteSettings, type SiteSettings } from "./site-settings";
 
 interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -34,6 +35,11 @@ const SCHEMA_STATEMENTS = [
     completed_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_recent ON game_sessions (completed_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS site_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
 ];
 
 let schemaReady: Promise<D1DatabaseLike | null> | null = null;
@@ -158,6 +164,122 @@ export async function saveGameSession(input: GameSessionInput): Promise<Database
       })
     );
     return "log";
+  }
+}
+
+export type SiteSettingsWriteResult = "database" | "unavailable" | "error";
+
+/** Returns the stored settings JSON, or null when nothing is stored / DB is unavailable. */
+export async function loadSiteSettings(): Promise<SiteSettings | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare("SELECT value FROM site_settings WHERE key = ?")
+      .bind("site")
+      .all<{ value?: string }>();
+    const raw = result.results?.[0]?.value;
+    if (!raw) return null;
+    return sanitizeSiteSettings(JSON.parse(raw));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "site_settings_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function storeSiteSettings(settings: SiteSettings): Promise<SiteSettingsWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare(
+        `INSERT INTO site_settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .bind("site", JSON.stringify(settings), new Date().toISOString())
+      .run();
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "site_settings_write_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+export interface AdminReportRow {
+  id: string;
+  question_id: string;
+  reason: string;
+  note: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface AdminOverview {
+  reports: AdminReportRow[];
+  openReports: number;
+  totalReports: number;
+  totalSessions: number;
+  suspiciousSessions: number;
+  dailySessions: number;
+}
+
+/** Aggregated stats and the latest reports for the admin dashboard. */
+export async function getAdminOverview(): Promise<AdminOverview | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const reports = await db
+      .prepare(
+        `SELECT id, question_id, reason, note, status, created_at
+         FROM question_reports
+         ORDER BY created_at DESC
+         LIMIT 50`
+      )
+      .all<AdminReportRow>();
+    const reportCounts = await db
+      .prepare(
+        `SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open
+         FROM question_reports`
+      )
+      .all<{ total?: number; open?: number }>();
+    const sessions = await db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN suspicious_flag = 1 THEN 1 ELSE 0 END) AS suspicious,
+                SUM(CASE WHEN mode = 'daily' THEN 1 ELSE 0 END) AS daily
+         FROM game_sessions`
+      )
+      .all<{ total?: number; suspicious?: number; daily?: number }>();
+
+    const reportRow = reportCounts.results?.[0];
+    const sessionRow = sessions.results?.[0];
+    return {
+      reports: reports.results ?? [],
+      totalReports: Number(reportRow?.total ?? 0),
+      openReports: Number(reportRow?.open ?? 0),
+      totalSessions: Number(sessionRow?.total ?? 0),
+      suspiciousSessions: Number(sessionRow?.suspicious ?? 0),
+      dailySessions: Number(sessionRow?.daily ?? 0),
+    };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_overview_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
   }
 }
 
