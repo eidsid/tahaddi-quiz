@@ -246,6 +246,7 @@ export function AdminApp() {
     setToken("");
     setActor(null);
     setTab("overview");
+    setLoginMode("account");
     setAuthState("locked");
     setOverview(null);
     setSaveMessage(null);
