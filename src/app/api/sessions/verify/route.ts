@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getQuestionById } from "@/data/helpers";
+import { saveGameSession } from "@/lib/db";
 import { COINS_PER_CORRECT, XP_PER_CORRECT } from "@/lib/economy";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { extractClientIp, hashClientIp, verifySessionToken } from "@/lib/security";
@@ -103,6 +104,18 @@ export async function POST(request: Request) {
 
   const total = verified.payload.qids.length;
   const scorePct = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+  const suspiciousTiming = flaggedFastAnswers >= Math.max(2, Math.ceil(total / 2));
+
+  const stored = await saveGameSession({
+    id: verified.payload.sid,
+    mode: verified.payload.mode,
+    questionIds: verified.payload.qids,
+    correctCount,
+    totalCount: total,
+    scorePct,
+    suspicious: suspiciousTiming,
+    startedAt: verified.payload.iat,
+  });
 
   return NextResponse.json(
     {
@@ -115,7 +128,8 @@ export async function POST(request: Request) {
       scorePct,
       coinsEarned: correctCount * COINS_PER_CORRECT,
       xpEarned: correctCount * XP_PER_CORRECT,
-      suspiciousTiming: flaggedFastAnswers >= Math.max(2, Math.ceil(total / 2)),
+      suspiciousTiming,
+      persisted: stored === "database",
       breakdown,
     },
     {
