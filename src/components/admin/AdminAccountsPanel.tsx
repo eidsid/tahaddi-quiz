@@ -211,7 +211,7 @@ export function AdminAccountsPanel({
       <form onSubmit={handleCreate} className="doc-card" style={{ marginTop: 12 }}>
         <h3 style={{ marginTop: 0, fontSize: "1.05rem" }}>إنشاء حساب جديد</h3>
         <div className="settings-group">
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
             <input
               className="form-input"
               placeholder="البريد الإلكتروني"
@@ -229,7 +229,7 @@ export function AdminAccountsPanel({
               autoComplete="off"
             />
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
             <input
               className="form-input"
               placeholder="كلمة السر (10 أحرف على الأقل)"
