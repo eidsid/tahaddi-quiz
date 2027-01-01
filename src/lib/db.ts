@@ -979,6 +979,123 @@ export async function deleteExpiredAdminSessions(): Promise<void> {
   }
 }
 
+export interface AdminSessionListItem {
+  id: string;
+  adminId: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  ipHash: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+interface AdminSessionListRow {
+  id: string;
+  admin_id: string;
+  email: string;
+  name: string;
+  role: string;
+  ip_hash: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+/** Active (unexpired) sessions of active admin accounts, newest first. */
+export async function listActiveAdminSessions(): Promise<AdminSessionListItem[] | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const now = new Date().toISOString();
+    const result = await db
+      .prepare(
+        `SELECT s.id, s.admin_id, s.ip_hash, s.created_at, s.expires_at, a.email, a.name, a.role
+         FROM admin_sessions s
+         INNER JOIN admins a ON a.id = s.admin_id
+         WHERE s.expires_at > ? AND a.active = 1
+         ORDER BY s.created_at DESC, s.id DESC
+         LIMIT 200`
+      )
+      .bind(now)
+      .all<AdminSessionListRow>();
+    return (result.results ?? []).map((row) => ({
+      id: row.id,
+      adminId: row.admin_id,
+      email: row.email,
+      name: row.name,
+      role: row.role === "owner" ? "owner" : "admin",
+      ipHash: row.ip_hash ?? null,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    }));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_sessions_list_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export type AdminSessionDeleteResult = "database" | "unavailable" | "error" | "not_found";
+
+/** Deletes one admin session by its id, revoking its token immediately. */
+export async function deleteAdminSessionById(id: string): Promise<AdminSessionDeleteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    const result = await db.prepare("DELETE FROM admin_sessions WHERE id = ?").bind(id).run();
+    if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_session_delete_by_id_failed",
+        sessionId: id,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+export interface FailedAdminLoginRow {
+  id: string;
+  actor: string;
+  ip_hash: string | null;
+  created_at: string;
+}
+
+/** Recent failed admin login attempts, newest first. */
+export async function listFailedAdminLogins(limit: number): Promise<FailedAdminLoginRow[] | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const capped = Math.min(Math.max(limit, 1), 100);
+    const result = await db
+      .prepare(
+        `SELECT id, actor, ip_hash, created_at
+         FROM audit_log
+         WHERE action = 'admin.login_failed'
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`
+      )
+      .bind(capped)
+      .all<FailedAdminLoginRow>();
+    return result.results ?? [];
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_failed_logins_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
 export interface AuditLogInput {
   id: string;
   adminId: string | null;
