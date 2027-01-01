@@ -56,6 +56,39 @@ const SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_questions_active ON questions (active, category)`,
+  `CREATE TABLE IF NOT EXISTS admins (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('owner', 'admin')),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS admin_sessions (
+    id TEXT PRIMARY KEY,
+    admin_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    ip_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_sessions_token ON admin_sessions (token_hash)`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin ON admin_sessions (admin_id)`,
+  `CREATE TABLE IF NOT EXISTS audit_log (
+    id TEXT PRIMARY KEY,
+    admin_id TEXT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    entity_type TEXT,
+    entity_id TEXT,
+    details TEXT,
+    ip_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log (action, created_at DESC)`,
 ];
 
 let schemaReady: Promise<D1DatabaseLike | null> | null = null;
@@ -492,5 +525,447 @@ export async function getDatabaseStatus(): Promise<"connected" | "unavailable"> 
     return result.results?.[0]?.ok === 1 ? "connected" : "unavailable";
   } catch {
     return "unavailable";
+  }
+}
+
+export type AdminRole = "owner" | "admin";
+
+export interface AdminRecord {
+  id: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  active: boolean;
+  passwordHash: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicAdmin {
+  id: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface AdminRow {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  active: number;
+  password_hash: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToAdmin(row: AdminRow): AdminRecord {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role === "owner" ? "owner" : "admin",
+    active: Number(row.active) === 1,
+    passwordHash: row.password_hash,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function toPublicAdmin(admin: AdminRecord): PublicAdmin {
+  return {
+    id: admin.id,
+    email: admin.email,
+    name: admin.name,
+    role: admin.role,
+    active: admin.active,
+    createdAt: admin.createdAt,
+    updatedAt: admin.updatedAt,
+  };
+}
+
+const ADMIN_COLUMNS =
+  "id, email, name, role, active, password_hash, created_at, updated_at";
+
+export type AdminWriteResult = "database" | "unavailable" | "error" | "email_exists";
+
+export async function createAdmin(input: {
+  id: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+  role: AdminRole;
+}): Promise<AdminWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    const now = new Date().toISOString();
+    await db
+      .prepare(
+        `INSERT INTO admins (id, email, name, password_hash, role, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+      )
+      .bind(input.id, input.email, input.name, input.passwordHash, input.role, now, now)
+      .run();
+    return "database";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown_error";
+    if (/unique/i.test(message)) return "email_exists";
+    console.error(JSON.stringify({ event: "admin_create_failed", message }));
+    return "error";
+  }
+}
+
+export async function findAdminByEmail(email: string): Promise<AdminRecord | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare(`SELECT ${ADMIN_COLUMNS} FROM admins WHERE email = ?`)
+      .bind(email)
+      .all<AdminRow>();
+    const row = result.results?.[0];
+    return row ? rowToAdmin(row) : null;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function findAdminById(id: string): Promise<AdminRecord | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare(`SELECT ${ADMIN_COLUMNS} FROM admins WHERE id = ?`)
+      .bind(id)
+      .all<AdminRow>();
+    const row = result.results?.[0];
+    return row ? rowToAdmin(row) : null;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function listAdmins(): Promise<PublicAdmin[] | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare(`SELECT ${ADMIN_COLUMNS} FROM admins ORDER BY created_at ASC`)
+      .all<AdminRow>();
+    return (result.results ?? []).map((row) => toPublicAdmin(rowToAdmin(row)));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admins_list_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function countActiveAdmins(): Promise<number | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare("SELECT COUNT(*) AS total FROM admins WHERE active = 1")
+      .all<{ total?: number }>();
+    return Number(result.results?.[0]?.total ?? 0);
+  } catch {
+    return null;
+  }
+}
+
+export async function countActiveOwners(): Promise<number | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare("SELECT COUNT(*) AS total FROM admins WHERE active = 1 AND role = 'owner'")
+      .all<{ total?: number }>();
+    return Number(result.results?.[0]?.total ?? 0);
+  } catch {
+    return null;
+  }
+}
+
+export async function updateAdmin(
+  id: string,
+  patch: { name?: string; role?: AdminRole; active?: boolean; passwordHash?: string }
+): Promise<AdminWriteResult | "not_found"> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  if (patch.name !== undefined) {
+    sets.push("name = ?");
+    values.push(patch.name);
+  }
+  if (patch.role !== undefined) {
+    sets.push("role = ?");
+    values.push(patch.role);
+  }
+  if (patch.active !== undefined) {
+    sets.push("active = ?");
+    values.push(patch.active ? 1 : 0);
+  }
+  if (patch.passwordHash !== undefined) {
+    sets.push("password_hash = ?");
+    values.push(patch.passwordHash);
+  }
+  if (sets.length === 0) return "database";
+  sets.push("updated_at = ?");
+  values.push(new Date().toISOString());
+  values.push(id);
+  try {
+    const result = await db
+      .prepare(`UPDATE admins SET ${sets.join(", ")} WHERE id = ?`)
+      .bind(...values)
+      .run();
+    if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
+    return "database";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown_error";
+    if (/unique/i.test(message)) return "email_exists";
+    console.error(JSON.stringify({ event: "admin_update_failed", adminId: id, message }));
+    return "error";
+  }
+}
+
+export interface AdminSessionRecord {
+  sessionId: string;
+  adminId: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  expiresAt: string;
+}
+
+interface AdminSessionRow {
+  session_id: string;
+  admin_id: string;
+  email: string;
+  name: string;
+  role: string;
+  expires_at: string;
+}
+
+export async function createAdminSession(input: {
+  id: string;
+  adminId: string;
+  tokenHash: string;
+  expiresAt: string;
+  ipHash: string | null;
+}): Promise<AdminWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare(
+        `INSERT INTO admin_sessions (id, admin_id, token_hash, expires_at, ip_hash)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .bind(input.id, input.adminId, input.tokenHash, input.expiresAt, input.ipHash)
+      .run();
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_session_create_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+/** Returns the active admin session for a token hash, or null when missing/expired. */
+export async function findAdminSession(tokenHash: string): Promise<AdminSessionRecord | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const now = new Date().toISOString();
+    const result = await db
+      .prepare(
+        `SELECT s.id AS session_id, s.admin_id, s.expires_at, a.email, a.name, a.role
+         FROM admin_sessions s
+         INNER JOIN admins a ON a.id = s.admin_id
+         WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1`
+      )
+      .bind(tokenHash, now)
+      .all<AdminSessionRow>();
+    const row = result.results?.[0];
+    if (!row) return null;
+    return {
+      sessionId: row.session_id,
+      adminId: row.admin_id,
+      email: row.email,
+      name: row.name,
+      role: row.role === "owner" ? "owner" : "admin",
+      expiresAt: row.expires_at,
+    };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_session_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function deleteAdminSession(tokenHash: string): Promise<void> {
+  const db = await getDatabase();
+  if (!db) return;
+  try {
+    await db.prepare("DELETE FROM admin_sessions WHERE token_hash = ?").bind(tokenHash).run();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_session_delete_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+  }
+}
+
+export async function deleteAdminSessionsForAdmin(adminId: string): Promise<void> {
+  const db = await getDatabase();
+  if (!db) return;
+  try {
+    await db.prepare("DELETE FROM admin_sessions WHERE admin_id = ?").bind(adminId).run();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_sessions_delete_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+  }
+}
+
+export async function deleteExpiredAdminSessions(): Promise<void> {
+  const db = await getDatabase();
+  if (!db) return;
+  try {
+    await db
+      .prepare("DELETE FROM admin_sessions WHERE expires_at <= ?")
+      .bind(new Date().toISOString())
+      .run();
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+export interface AuditLogInput {
+  id: string;
+  adminId: string | null;
+  actor: string;
+  action: string;
+  entityType?: string | null;
+  entityId?: string | null;
+  details?: string | null;
+  ipHash?: string | null;
+}
+
+export interface AuditLogRow {
+  id: string;
+  admin_id: string | null;
+  actor: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  details: string | null;
+  ip_hash: string | null;
+  created_at: string;
+}
+
+export async function insertAuditLog(input: AuditLogInput): Promise<AdminWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare(
+        `INSERT INTO audit_log (id, admin_id, actor, action, entity_type, entity_id, details, ip_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        input.id,
+        input.adminId,
+        input.actor,
+        input.action,
+        input.entityType ?? null,
+        input.entityId ?? null,
+        input.details ?? null,
+        input.ipHash ?? null
+      )
+      .run();
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "audit_log_insert_failed",
+        action: input.action,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+export async function listAuditLogs(options: {
+  limit: number;
+  action?: string;
+}): Promise<AuditLogRow[] | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const limit = Math.min(Math.max(options.limit, 1), 100);
+    const statement = options.action
+      ? db
+          .prepare(
+            `SELECT id, admin_id, actor, action, entity_type, entity_id, details, ip_hash, created_at
+             FROM audit_log
+             WHERE action = ?
+             ORDER BY created_at DESC
+             LIMIT ?`
+          )
+          .bind(options.action, limit)
+      : db
+          .prepare(
+            `SELECT id, admin_id, actor, action, entity_type, entity_id, details, ip_hash, created_at
+             FROM audit_log
+             ORDER BY created_at DESC
+             LIMIT ?`
+          )
+          .bind(limit);
+    const result = await statement.all<AuditLogRow>();
+    return result.results ?? [];
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "audit_log_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
   }
 }
