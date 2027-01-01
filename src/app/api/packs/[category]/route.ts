@@ -4,6 +4,9 @@ import { toPublicQuestion } from "@/data/helpers";
 import { VALID_CATEGORY_IDS } from "@/lib/categories";
 import { getQuestionsSnapshot } from "@/lib/questions-source";
 
+// Caches must revalidate with the ETag so question edits show up immediately.
+const PACK_CACHE_CONTROL = "public, max-age=0, s-maxage=0, must-revalidate";
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ category: string }> }
@@ -40,7 +43,7 @@ export async function GET(
       status: 304,
       headers: {
         ETag: etag,
-        "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+        "Cache-Control": PACK_CACHE_CONTROL,
       },
     });
   }
@@ -50,7 +53,7 @@ export async function GET(
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       ETag: etag,
-      "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+      "Cache-Control": PACK_CACHE_CONTROL,
     },
   });
 }
