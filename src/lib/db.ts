@@ -496,6 +496,35 @@ export async function upsertQuestion(question: Question): Promise<SiteSettingsWr
   }
 }
 
+export type ReportStatus = "open" | "resolved" | "dismissed";
+
+export type ReportStatusWriteResult = SiteSettingsWriteResult | "not_found";
+
+export async function updateQuestionReportStatus(
+  id: string,
+  status: ReportStatus
+): Promise<ReportStatusWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    const result = await db
+      .prepare("UPDATE question_reports SET status = ? WHERE id = ?")
+      .bind(status, id)
+      .run();
+    if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "question_report_status_update_failed",
+        reportId: id,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
 export async function deactivateQuestion(id: string): Promise<SiteSettingsWriteResult> {
   const db = await getDatabase();
   if (!db) return "unavailable";
