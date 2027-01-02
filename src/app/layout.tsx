@@ -4,6 +4,7 @@ import Script from "next/script";
 import { SiteSettingsProvider } from "@/components/SiteSettingsProvider";
 import { getAdsConfig } from "@/lib/ads";
 import "./globals.css";
+import "./admin-tables.css";
 
 export const metadata: Metadata = {
   title: {

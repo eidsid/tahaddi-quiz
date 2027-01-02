@@ -12,7 +12,6 @@ export async function GET() {
     getQuestionsSnapshot(),
     checkRedisHealth(),
   ]);
-
   return NextResponse.json(
     {
       status: "ok",

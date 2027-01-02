@@ -1,24 +1,13 @@
 import { NextResponse } from "next/server";
-import {
-  listAdminReports,
-  updateQuestionReportStatus,
-  type ReportStatus,
-} from "@/lib/db";
-import { verifyAdminBearerToken } from "@/lib/security";
+import { listAdminReports, updateQuestionReportStatus, type ReportStatus } from "@/lib/db";
+import { authorizeAdmin, recordAdminAction } from "@/lib/admin-guard";
 import { adminReportUpdateSchema } from "@/lib/validation";
 
 const VALID_FILTERS = new Set<string>(["all", "open", "resolved", "dismissed"]);
 
 export async function GET(request: Request) {
-  if (!verifyAdminBearerToken(request)) {
-    return NextResponse.json(
-      {
-        error: "unauthorized",
-        message: "يلزم تمرير رمز الإدارة الصحيح في ترويسة Authorization.",
-      },
-      { status: 401, headers: { "Cache-Control": "no-store" } }
-    );
-  }
+  const auth = await authorizeAdmin(request, "reports:get");
+  if (auth.response) return auth.response;
 
   const url = new URL(request.url);
   const rawStatus = url.searchParams.get("status")?.trim() || "all";
@@ -30,78 +19,74 @@ export async function GET(request: Request) {
   if (!data) {
     return NextResponse.json(
       {
-        connected: false,
-        reports: [],
-        counts: { all: 0, open: 0, resolved: 0, dismissed: 0 },
+        error: "database_unavailable",
+        message: "قاعدة البيانات غير متصلة حالياً، تعذر تحميل البلاغات.",
       },
-      { status: 200, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers: auth.headers }
     );
   }
 
   return NextResponse.json(
     {
       connected: true,
-      ...data,
+      reports: data.reports,
+      counts: data.counts,
     },
-    { status: 200, headers: { "Cache-Control": "no-store" } }
+    { status: 200, headers: auth.headers }
   );
 }
 
 export async function PATCH(request: Request) {
-  if (!verifyAdminBearerToken(request)) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
+  const auth = await authorizeAdmin(request, "reports:patch");
+  if (auth.response) return auth.response;
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+    return NextResponse.json({ error: "invalid_json" }, { status: 400, headers: auth.headers });
   }
 
   const parsed = adminReportUpdateSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "validation_error", issues: parsed.error.issues },
-      { status: 400 }
+      { error: "validation_error", message: "بيانات البلاغ غير صحيحة." },
+      { status: 400, headers: auth.headers }
     );
   }
 
-  const { result, updated } = await updateQuestionReportStatus(
-    parsed.data.id,
-    parsed.data.status
-  );
-
+  const { id, status } = parsed.data;
+  const result = await updateQuestionReportStatus(id, status);
   if (result === "unavailable") {
     return NextResponse.json(
       {
         error: "database_unavailable",
-        message: "قاعدة البيانات غير متصلة حالياً.",
+        message: "قاعدة البيانات غير متصلة حالياً، تعذر تحديث البلاغ.",
       },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers: auth.headers }
     );
   }
-
+  if (result === "not_found") {
+    return NextResponse.json(
+      { error: "not_found", message: "البلاغ غير موجود." },
+      { status: 404, headers: auth.headers }
+    );
+  }
   if (result === "error") {
     return NextResponse.json(
-      { error: "update_failed", message: "تعذر تحديث حالة البلاغ." },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
+      { error: "database_error", message: "تعذر تحديث حالة البلاغ." },
+      { status: 500, headers: auth.headers }
     );
   }
 
-  if (!updated) {
-    return NextResponse.json(
-      { error: "report_not_found", message: "لم يتم العثور على البلاغ المطلوب." },
-      { status: 404, headers: { "Cache-Control": "no-store" } }
-    );
+  if (auth.actor) {
+    await recordAdminAction(request, auth.actor, {
+      action: "report.update",
+      entityType: "report",
+      entityId: id,
+      details: { status },
+    });
   }
 
-  return NextResponse.json(
-    {
-      ok: true,
-      id: parsed.data.id,
-      status: parsed.data.status,
-    },
-    { status: 200, headers: { "Cache-Control": "no-store" } }
-  );
+  return NextResponse.json({ ok: true, id, status }, { status: 200, headers: auth.headers });
 }

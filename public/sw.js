@@ -1,4 +1,4 @@
-const CACHE_NAME = "tahaddi-static-v2";
+const CACHE_NAME = "tahaddi-static-v3";
 const PRECACHE_URLS = ["/", "/about", "/faq", "/privacy", "/terms", "/contact", "/icons/icon-512.jpg"];
 
 self.addEventListener("install", (event) => {
@@ -48,12 +48,25 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache-first for static assets & public read-only packs
-  if (
-    url.pathname.startsWith("/icons/") ||
-    url.pathname.startsWith("/_next/static/") ||
-    url.pathname.startsWith("/api/packs/")
-  ) {
+  // Network-first for question packs so edits reach users immediately;
+  // the cache is only a fallback when the network fails.
+  if (url.pathname.startsWith("/api/packs/")) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(request, clone)).catch(() => undefined);
+          }
+          return res;
+        })
+        .catch(() => caches.match(request).then((m) => m || Response.error()))
+    );
+    return;
+  }
+
+  // Cache-first for static assets
+  if (url.pathname.startsWith("/icons/") || url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>

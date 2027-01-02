@@ -1,10 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Download, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { QUESTIONS } from "@/data/questions";
 import { CATEGORIES, CATEGORY_MAP } from "@/lib/categories";
-import { parseBulkQuestions, type BulkImportParseResult } from "@/lib/question-import";
 import type { CategoryId, Difficulty, Question } from "@/lib/types";
 
 const DIFF_LABELS: Record<Difficulty, string> = {
@@ -13,20 +12,20 @@ const DIFF_LABELS: Record<Difficulty, string> = {
   hard: "صعب",
 };
 
-export function AdminQuestions({ token }: { token: string }) {
+export function AdminQuestions({
+  token,
+  initialSearch = "",
+}: {
+  token: string;
+  initialSearch?: string;
+}) {
   const [items, setItems] = useState<Question[]>(() => [...QUESTIONS]);
-  const [reportedIds, setReportedIds] = useState<Record<string, number>>({});
   const [source, setSource] = useState<"database" | "static" | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filterCat, setFilterCat] = useState<CategoryId | "all">("all");
-  const [filterDiff, setFilterDiff] = useState<Difficulty | "all">("all");
-  const [filterReview, setFilterReview] = useState<"all" | "reported" | "no_hint">("all");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [showAdd, setShowAdd] = useState(false);
-  const [showBulk, setShowBulk] = useState(false);
-  const [bulkRaw, setBulkRaw] = useState("");
-  const [bulkPreview, setBulkPreview] = useState<BulkImportParseResult | null>(null);
 
   const [newText, setNewText] = useState("");
   const [newCat, setNewCat] = useState<CategoryId>("general");
@@ -37,37 +36,29 @@ export function AdminQuestions({ token }: { token: string }) {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackKind, setFeedbackKind] = useState<"ok" | "error">("ok");
 
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [editOpts, setEditOpts] = useState<[string, string, string, string]>(["", "", "", ""]);
+  const [editCorrect, setEditCorrect] = useState<0 | 1 | 2 | 3>(0);
+  const [editExp, setEditExp] = useState("");
+  const [editHint, setEditHint] = useState("");
+  const editFormRef = useRef<HTMLFormElement>(null);
+
   const loadQuestions = useCallback(async () => {
     if (!token) return;
     setLoading(true);
     try {
-      const [qRes, rRes] = await Promise.all([
-        fetch("/api/admin/questions", {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        }),
-        fetch("/api/admin/reports?status=open", {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        }),
-      ]);
-      if (qRes.ok) {
-        const data = (await qRes.json()) as {
+      const res = await fetch("/api/admin/questions", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
           questions?: Question[];
           source?: "database" | "static";
         };
         if (Array.isArray(data.questions)) setItems(data.questions);
         if (data.source) setSource(data.source);
-      }
-      if (rRes.ok) {
-        const rData = (await rRes.json()) as {
-          reports?: Array<{ question_id: string }>;
-        };
-        const map: Record<string, number> = {};
-        for (const r of rData.reports ?? []) {
-          map[r.question_id] = (map[r.question_id] ?? 0) + 1;
-        }
-        setReportedIds(map);
       }
     } catch {
       // Keep the bundled bank when the request fails.
@@ -84,19 +75,14 @@ export function AdminQuestions({ token }: { token: string }) {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       const matchCat = filterCat === "all" || item.category === filterCat;
-      const matchDiff = filterDiff === "all" || item.difficulty === filterDiff;
-      const matchReview =
-        filterReview === "all" ||
-        (filterReview === "reported" && (reportedIds[item.id] ?? 0) > 0) ||
-        (filterReview === "no_hint" && !item.hint);
       const matchQuery =
         !q ||
         item.text.toLowerCase().includes(q) ||
         item.id.toLowerCase().includes(q) ||
         item.explanation.toLowerCase().includes(q);
-      return matchCat && matchDiff && matchReview && matchQuery;
+      return matchCat && matchQuery;
     });
-  }, [items, filterCat, filterDiff, filterReview, reportedIds, search]);
+  }, [items, filterCat, search]);
 
   const counts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -155,7 +141,84 @@ export function AdminQuestions({ token }: { token: string }) {
     }
   };
 
+  const startEdit = (q: Question) => {
+    setEditingId(q.id);
+    setEditText(q.text);
+    setEditOpts([q.options[0], q.options[1], q.options[2], q.options[3]]);
+    setEditCorrect(q.correctIndex);
+    setEditExp(q.explanation);
+    setEditHint(q.hint ?? "");
+    setShowAdd(false);
+    setFeedback(null);
+    window.requestAnimationFrame(() => {
+      editFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
+  const handleEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingId) return;
+    const target = items.find((item) => item.id === editingId);
+    if (!target) {
+      setEditingId(null);
+      return;
+    }
+    if (!editText.trim() || editOpts.some((o) => !o.trim()) || !editExp.trim()) {
+      setFeedbackKind("error");
+      setFeedback("برجاء إكمال نص السؤال وجميع الاختيارات والشرح.");
+      return;
+    }
+    const hint = editHint.trim();
+    const updated: Question = {
+      ...target,
+      text: editText.trim(),
+      options: [
+        editOpts[0].trim(),
+        editOpts[1].trim(),
+        editOpts[2].trim(),
+        editOpts[3].trim(),
+      ],
+      correctIndex: editCorrect,
+      explanation: editExp.trim(),
+      ...(hint ? { hint } : {}),
+    };
+    if (!hint) delete updated.hint;
+
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/questions", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(updated),
+      });
+      const data = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        setFeedbackKind("error");
+        setFeedback(data?.message || "تعذر حفظ التعديل في قاعدة البيانات.");
+        return;
+      }
+      setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setSource("database");
+      setEditingId(null);
+      setFeedbackKind("ok");
+      setFeedback(`تم حفظ تعديل السؤال ${updated.id} وأصبح التعديل ظاهراً في الموقع.`);
+    } catch {
+      setFeedbackKind("error");
+      setFeedback("تعذر الاتصال بالخادم. جرّب مرة أخرى.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleDelete = async (id: string) => {
+    const target = items.find((item) => item.id === id);
+    const label = target?.text
+      ? `${target.text.slice(0, 60)}${target.text.length > 60 ? "…" : ""}`
+      : id;
+    if (!window.confirm(`حذف السؤال «${label}»؟ لا يمكن التراجع.`)) return;
     setSaving(true);
     try {
       const res = await fetch(`/api/admin/questions?id=${encodeURIComponent(id)}`, {
@@ -174,56 +237,6 @@ export function AdminQuestions({ token }: { token: string }) {
     } catch {
       setFeedbackKind("error");
       setFeedback("تعذر الاتصال بالخادم. جرّب مرة أخرى.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleBulkPreview = (rawText: string) => {
-    setBulkRaw(rawText);
-    const existingIds = new Set(items.map((i) => i.id));
-    const existingTexts = new Set(items.map((i) => i.text));
-    setBulkPreview(parseBulkQuestions(rawText, existingIds, existingTexts));
-  };
-
-  const handleBulkFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    handleBulkPreview(text);
-  };
-
-  const handleBulkSave = async () => {
-    if (!bulkPreview || bulkPreview.validQuestions.length === 0) return;
-    setSaving(true);
-    try {
-      const res = await fetch("/api/admin/questions/bulk", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ questions: bulkPreview.validQuestions }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        imported?: number;
-        message?: string;
-      } | null;
-      if (!res.ok) {
-        setFeedbackKind("error");
-        setFeedback(data?.message || "تعذر استيراد الأسئلة إلى قاعدة البيانات.");
-        return;
-      }
-      setItems((prev) => [...bulkPreview.validQuestions, ...prev]);
-      setSource("database");
-      setBulkRaw("");
-      setBulkPreview(null);
-      setShowBulk(false);
-      setFeedbackKind("ok");
-      setFeedback(`تم استيراد وحفظ ${data?.imported ?? bulkPreview.validQuestions.length} سؤالاً بنجاح.`);
-    } catch {
-      setFeedbackKind("error");
-      setFeedback("تعذر الاتصال بالخادم أثناء الاستيراد الجماعي.");
     } finally {
       setSaving(false);
     }
@@ -268,24 +281,10 @@ export function AdminQuestions({ token }: { token: string }) {
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => {
-              setShowAdd((v) => !v);
-              setShowBulk(false);
-            }}
+            onClick={() => setShowAdd((v) => !v)}
           >
             <Plus size={17} />
             إضافة سؤال
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              setShowBulk((v) => !v);
-              setShowAdd(false);
-            }}
-          >
-            <Upload size={17} />
-            استيراد جماعي
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleExport}>
             <Download size={17} />
@@ -296,7 +295,7 @@ export function AdminQuestions({ token }: { token: string }) {
 
       <p className="admin-note">
         الأسئلة محفوظة في جدول <code>questions</code> على قاعدة البيانات D1، ويتم نقل البنك
-        تلقائياً لأول مرة. الإضافة والحذف هنا يُطبّقان مباشرة على قاعدة البيانات ويظهران في الموقع.
+        تلقائياً لأول مرة. الإضافة والتعديل والحذف هنا تُطبّق مباشرة على قاعدة البيانات وتظهر في الموقع.
       </p>
 
       {feedback && (
@@ -395,71 +394,101 @@ export function AdminQuestions({ token }: { token: string }) {
         </form>
       )}
 
-      {showBulk && (
-        <div className="doc-card" style={{ marginTop: 12 }}>
-          <h3 style={{ marginTop: 0 }}>استيراد جماعي (JSON أو CSV)</h3>
-          <p className="admin-note" style={{ marginBottom: 10 }}>
-            ارفع ملف <code>.json</code> أو <code>.csv</code> أو الصق البيانات مباشرة. أعمدة CSV
-            المطلوبة: <code>id,category,difficulty,text,opt1,opt2,opt3,opt4,correctIndex,explanation,hint</code>
-          </p>
+      {editingId && (
+        <form
+          ref={editFormRef}
+          onSubmit={handleEdit}
+          className="doc-card"
+          style={{ marginTop: 12 }}
+          id="admin-question-edit-form"
+        >
+          <h3 style={{ marginTop: 0 }}>تعديل السؤال <code>{editingId}</code></h3>
           <div className="settings-group">
-            <input
-              type="file"
-              accept=".json,.csv,text/csv,application/json"
-              onChange={(e) => void handleBulkFile(e)}
-            />
-            <textarea
-              className="form-textarea"
-              rows={6}
-              placeholder='[{"id":"gen-301","category":"general","difficulty":"easy","text":"...","options":["أ","ب","ج","د"],"correctIndex":0,"explanation":"..."}]'
-              value={bulkRaw}
-              onChange={(e) => handleBulkPreview(e.target.value)}
-            />
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.84rem", fontWeight: 700 }}>
+              نص السؤال
+              <input
+                id="edit-question-text"
+                className="form-input"
+                placeholder="نص السؤال..."
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+              />
+            </label>
 
-            {bulkPreview && (
-              <div className="admin-note" style={{ display: "grid", gap: 6 }}>
-                <strong>
-                  المعاينة ({bulkPreview.format.toUpperCase()}): صالح للحفظ:{" "}
-                  {bulkPreview.validQuestions.length} • أخطاء: {bulkPreview.errors.length}
-                </strong>
-                {bulkPreview.errors.slice(0, 8).map((err, idx) => (
-                  <small key={`${err.row}-${idx}`} style={{ color: "var(--danger)" }}>
-                    سطر {err.row}: {err.reason}
-                  </small>
-                ))}
-                {bulkPreview.errors.length > 8 && (
-                  <small style={{ color: "var(--text-muted)" }}>
-                    ...و {bulkPreview.errors.length - 8} أخطاء أخرى
-                  </small>
-                )}
-              </div>
-            )}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              {[0, 1, 2, 3].map((idx) => (
+                <input
+                  key={idx}
+                  id={`edit-question-option-${idx}`}
+                  className="form-input"
+                  placeholder={`الاختيار ${idx + 1}${editCorrect === idx ? " (الصحيح)" : ""}`}
+                  value={editOpts[idx]}
+                  onChange={(e) => {
+                    const copy = [...editOpts] as [string, string, string, string];
+                    copy[idx] = e.target.value;
+                    setEditOpts(copy);
+                  }}
+                />
+              ))}
+            </div>
+
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.84rem", fontWeight: 700 }}>
+              الإجابة الصحيحة
+              <select
+                id="edit-question-correct"
+                className="form-select"
+                value={editCorrect}
+                onChange={(e) => setEditCorrect(Number(e.target.value) as 0 | 1 | 2 | 3)}
+              >
+                <option value={0}>الاختيار 1</option>
+                <option value={1}>الاختيار 2</option>
+                <option value={2}>الاختيار 3</option>
+                <option value={3}>الاختيار 4</option>
+              </select>
+            </label>
+
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.84rem", fontWeight: 700 }}>
+              الشرح
+              <textarea
+                id="edit-question-explanation"
+                className="form-textarea"
+                placeholder="شرح قصير ومفيد يظهر بعد الإجابة..."
+                value={editExp}
+                onChange={(e) => setEditExp(e.target.value)}
+              />
+            </label>
+
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.84rem", fontWeight: 700 }}>
+              التلميح (اختياري)
+              <input
+                id="edit-question-hint"
+                className="form-input"
+                placeholder="تلميح يظهر عند استخدام مساعدة التلميح..."
+                value={editHint}
+                onChange={(e) => setEditHint(e.target.value)}
+              />
+            </label>
 
             <div className="btn-row">
               <button
-                type="button"
+                type="submit"
+                id="edit-question-save"
                 className="btn btn-primary btn-sm"
-                disabled={saving || !bulkPreview || bulkPreview.validQuestions.length === 0}
-                onClick={() => void handleBulkSave()}
+                disabled={saving}
               >
-                {saving
-                  ? "جاري الحفظ..."
-                  : `حفظ ${bulkPreview?.validQuestions.length ?? 0} سؤال في D1`}
+                {saving ? "جاري الحفظ..." : "حفظ التعديل"}
               </button>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setShowBulk(false);
-                  setBulkRaw("");
-                  setBulkPreview(null);
-                }}
+                onClick={() => setEditingId(null)}
+                disabled={saving}
               >
                 إلغاء
               </button>
             </div>
           </div>
-        </div>
+        </form>
       )}
 
       <div className="admin-filter-row">
@@ -472,7 +501,7 @@ export function AdminQuestions({ token }: { token: string }) {
         />
         <select
           className="form-select"
-          style={{ width: 190 }}
+          style={{ width: 200 }}
           value={filterCat}
           onChange={(e) => setFilterCat(e.target.value as CategoryId | "all")}
         >
@@ -483,29 +512,9 @@ export function AdminQuestions({ token }: { token: string }) {
             </option>
           ))}
         </select>
-        <select
-          className="form-select"
-          style={{ width: 140 }}
-          value={filterDiff}
-          onChange={(e) => setFilterDiff(e.target.value as Difficulty | "all")}
-        >
-          <option value="all">كل الصعوبات</option>
-          <option value="easy">سهل</option>
-          <option value="medium">متوسط</option>
-          <option value="hard">صعب</option>
-        </select>
-        <select
-          className="form-select"
-          style={{ width: 170 }}
-          value={filterReview}
-          onChange={(e) => setFilterReview(e.target.value as "all" | "reported" | "no_hint")}
-        >
-          <option value="all">كل الحالات</option>
-          <option value="reported">عليه بلاغ مفتوح</option>
-          <option value="no_hint">بدون تلميح</option>
-        </select>
       </div>
 
+      <p className="admin-table-hint">اسحب الجدول يمينًا أو يسارًا لعرض باقي الأعمدة</p>
       <div className="admin-table-wrap" style={{ marginTop: 14 }}>
         <table className="admin-table">
           <thead>
@@ -514,34 +523,36 @@ export function AdminQuestions({ token }: { token: string }) {
               <th>التصنيف</th>
               <th>الصعوبة</th>
               <th>السؤال والإجابة الصحيحة</th>
-              <th>المراجعة</th>
-              <th>حذف</th>
+              <th>إجراءات</th>
             </tr>
           </thead>
           <tbody>
-            {filtered.map((q) => {
-              const openReports = reportedIds[q.id] ?? 0;
-              return (
-                <tr key={q.id}>
-                  <td>
-                    <code>{q.id}</code>
-                  </td>
-                  <td>{CATEGORY_MAP[q.category].shortName}</td>
-                  <td>{DIFF_LABELS[q.difficulty]}</td>
-                  <td>
-                    <strong>{q.text}</strong>
-                    <div style={{ fontSize: "0.8rem", color: "var(--success)", marginTop: 4 }}>
-                      ✓ {q.options[q.correctIndex]}
-                    </div>
-                  </td>
-                  <td>
-                    {openReports > 0 ? (
-                      <span className="report-status status-open">بلاغ ({openReports})</span>
-                    ) : (
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>سليم</span>
-                    )}
-                  </td>
-                  <td>
+            {filtered.map((q) => (
+              <tr key={q.id}>
+                <td>
+                  <code>{q.id}</code>
+                </td>
+                <td>{CATEGORY_MAP[q.category].shortName}</td>
+                <td>{DIFF_LABELS[q.difficulty]}</td>
+                <td>
+                  <strong>{q.text}</strong>
+                  <div style={{ fontSize: "0.8rem", color: "var(--success)", marginTop: 4 }}>
+                    ✓ {q.options[q.correctIndex]}
+                  </div>
+                </td>
+                <td>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <button
+                      type="button"
+                      id={`edit-question-${q.id}`}
+                      className="icon-btn"
+                      style={{ width: 38, height: 38 }}
+                      onClick={() => startEdit(q)}
+                      disabled={saving}
+                      aria-label={`تعديل السؤال ${q.id}`}
+                    >
+                      <Pencil size={16} color="var(--primary)" />
+                    </button>
                     <button
                       type="button"
                       className="icon-btn"
@@ -552,10 +563,10 @@ export function AdminQuestions({ token }: { token: string }) {
                     >
                       <Trash2 size={16} color="var(--danger)" />
                     </button>
-                  </td>
-                </tr>
-              );
-            })}
+                  </div>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
