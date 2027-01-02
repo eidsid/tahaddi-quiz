@@ -81,6 +81,15 @@ const SCHEMA_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_token ON admin_sessions (token_hash)`,
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin ON admin_sessions (admin_id)`,
+  `CREATE TABLE IF NOT EXISTS admin_password_resets (
+    id TEXT PRIMARY KEY,
+    admin_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_password_resets_token ON admin_password_resets (token_hash)`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_password_resets_admin ON admin_password_resets (admin_id)`,
   `CREATE TABLE IF NOT EXISTS audit_log (
     id TEXT PRIMARY KEY,
     admin_id TEXT,
@@ -1099,6 +1108,106 @@ export async function deleteExpiredAdminSessions(): Promise<void> {
   try {
     await db
       .prepare("DELETE FROM admin_sessions WHERE expires_at <= ?")
+      .bind(new Date().toISOString())
+      .run();
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+export interface AdminPasswordResetRecord {
+  id: string;
+  adminId: string;
+  expiresAt: string;
+}
+
+interface AdminPasswordResetRow {
+  id: string;
+  admin_id: string;
+  expires_at: string;
+}
+
+export async function createAdminPasswordReset(input: {
+  id: string;
+  adminId: string;
+  tokenHash: string;
+  expiresAt: string;
+}): Promise<AdminWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare(
+        `INSERT INTO admin_password_resets (id, admin_id, token_hash, expires_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      .bind(input.id, input.adminId, input.tokenHash, input.expiresAt)
+      .run();
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_password_reset_create_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+/** Returns an unexpired reset request for the token hash, or null when missing/expired. */
+export async function findAdminPasswordReset(
+  tokenHash: string
+): Promise<AdminPasswordResetRecord | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare(
+        `SELECT id, admin_id, expires_at
+         FROM admin_password_resets
+         WHERE token_hash = ? AND expires_at > ?`
+      )
+      .bind(tokenHash, new Date().toISOString())
+      .all<AdminPasswordResetRow>();
+    const row = result.results?.[0];
+    if (!row) return null;
+    return { id: row.id, adminId: row.admin_id, expiresAt: row.expires_at };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_password_reset_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function deleteAdminPasswordResetsForAdmin(adminId: string): Promise<void> {
+  const db = await getDatabase();
+  if (!db) return;
+  try {
+    await db
+      .prepare("DELETE FROM admin_password_resets WHERE admin_id = ?")
+      .bind(adminId)
+      .run();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_password_reset_delete_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+  }
+}
+
+export async function deleteExpiredAdminPasswordResets(): Promise<void> {
+  const db = await getDatabase();
+  if (!db) return;
+  try {
+    await db
+      .prepare("DELETE FROM admin_password_resets WHERE expires_at <= ?")
       .bind(new Date().toISOString())
       .run();
   } catch {
