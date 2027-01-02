@@ -9,6 +9,7 @@ const SESSION_TOKEN_BYTES = 32;
 
 export const ADMIN_PASSWORD_MIN_LENGTH = 10;
 export const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+export const ADMIN_PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -103,6 +104,17 @@ export async function hashAdminSessionToken(token: string): Promise<string> {
   const subtle = getSubtle();
   const digest = await subtle.digest("SHA-256", new TextEncoder().encode(token));
   return bytesToBase64Url(new Uint8Array(digest));
+}
+
+/** Generates a random one-time password reset token for an admin account. */
+export function generateAdminPasswordResetToken(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(SESSION_TOKEN_BYTES));
+  return bytesToBase64Url(bytes);
+}
+
+/** Hashes a password reset token before storing it. The raw token is never stored. */
+export async function hashAdminPasswordResetToken(token: string): Promise<string> {
+  return hashAdminSessionToken(token);
 }
 
 export function getBearerToken(request: Request): string | null {

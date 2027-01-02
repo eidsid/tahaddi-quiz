@@ -86,6 +86,10 @@ export function AdminApp() {
   const [loginMode, setLoginMode] = useState<"account" | "token">("account");
   const [emailInput, setEmailInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotMessage, setForgotMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [actor, setActor] = useState<AdminActorInfo | null>(null);
   const [authState, setAuthState] = useState<"checking" | "locked" | "ready">("checking");
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -236,6 +240,40 @@ export function AdminApp() {
     }
   };
 
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = forgotEmail.trim();
+    if (!email) {
+      setForgotMessage({ kind: "error", text: "اكتب بريد حساب المالك." });
+      return;
+    }
+    setForgotBusy(true);
+    setForgotMessage(null);
+    try {
+      const res = await fetch("/api/admin/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const data = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        setForgotMessage({
+          kind: "error",
+          text: data?.message || "تعذر إرسال رابط الاسترجاع. جرّب مرة أخرى.",
+        });
+        return;
+      }
+      setForgotMessage({
+        kind: "ok",
+        text: data?.message || "لو البريد ده لحساب مالك نشط، هيوصلك رابط لإعادة تعيين كلمة السر.",
+      });
+    } catch {
+      setForgotMessage({ kind: "error", text: "تعذر الاتصال بالخادم. جرّب مرة أخرى." });
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
   const handleTokenLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = tokenInput.trim();
@@ -266,6 +304,8 @@ export function AdminApp() {
     setActor(null);
     setTab("overview");
     setLoginMode("account");
+    setForgotMode(false);
+    setForgotMessage(null);
     setAuthState("locked");
     setOverview(null);
     setSaveMessage(null);
@@ -333,36 +373,84 @@ export function AdminApp() {
               : "ادخل برمز الإدارة القديم (ADMIN_API_TOKEN)."}
           </p>
           {loginMode === "account" ? (
-            <form onSubmit={handleAccountLogin} className="settings-group">
-              <input
-                id="admin-email-input"
-                type="email"
-                className="form-input"
-                placeholder="البريد الإلكتروني"
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                autoComplete="username"
-                dir="ltr"
-              />
-              <input
-                id="admin-password-input"
-                type="password"
-                className="form-input"
-                placeholder="كلمة السر"
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-                autoComplete="current-password"
-                dir="ltr"
-              />
-              {loginError && (
-                <p style={{ margin: 0, color: "var(--danger)", fontWeight: 700, fontSize: "0.86rem" }}>
-                  {loginError}
+            forgotMode ? (
+              <form onSubmit={handleForgotPassword} className="settings-group">
+                <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.86rem" }}>
+                  اكتب بريد حساب المالك. لو الحساب موجود، هيوصلك رابط فيه زر لإعادة تعيين كلمة السر.
                 </p>
-              )}
-              <button type="submit" className="btn btn-primary" disabled={loginBusy || settingsLoading}>
-                {loginBusy || settingsLoading ? "جاري التحقق..." : "دخول"}
-              </button>
-            </form>
+                <input
+                  id="admin-forgot-email-input"
+                  type="email"
+                  className="form-input"
+                  placeholder="بريد حساب المالك"
+                  value={forgotEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  autoComplete="username"
+                  dir="ltr"
+                />
+                {forgotMessage && (
+                  <p
+                    style={{
+                      margin: 0,
+                      color: forgotMessage.kind === "ok" ? "var(--success)" : "var(--danger)",
+                      fontWeight: 700,
+                      fontSize: "0.86rem",
+                    }}
+                  >
+                    {forgotMessage.text}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  id="admin-forgot-submit"
+                  className="btn btn-primary"
+                  disabled={forgotBusy}
+                >
+                  {forgotBusy ? "جاري الإرسال..." : "إرسال رابط الاسترجاع"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setForgotMode(false);
+                    setForgotMessage(null);
+                  }}
+                >
+                  رجوع لتسجيل الدخول
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleAccountLogin} className="settings-group">
+                <input
+                  id="admin-email-input"
+                  type="email"
+                  className="form-input"
+                  placeholder="البريد الإلكتروني"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  autoComplete="username"
+                  dir="ltr"
+                />
+                <input
+                  id="admin-password-input"
+                  type="password"
+                  className="form-input"
+                  placeholder="كلمة السر"
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  autoComplete="current-password"
+                  dir="ltr"
+                />
+                {loginError && (
+                  <p style={{ margin: 0, color: "var(--danger)", fontWeight: 700, fontSize: "0.86rem" }}>
+                    {loginError}
+                  </p>
+                )}
+                <button type="submit" className="btn btn-primary" disabled={loginBusy || settingsLoading}>
+                  {loginBusy || settingsLoading ? "جاري التحقق..." : "دخول"}
+                </button>
+              </form>
+            )
           ) : (
             <form onSubmit={handleTokenLogin} className="settings-group">
               <input
@@ -385,12 +473,30 @@ export function AdminApp() {
               </button>
             </form>
           )}
+          {loginMode === "account" && !forgotMode && (
+            <button
+              type="button"
+              id="admin-forgot-password-btn"
+              className="btn btn-secondary btn-sm"
+              style={{ marginTop: 12, marginInlineEnd: 8 }}
+              onClick={() => {
+                setForgotMode(true);
+                setForgotEmail(emailInput);
+                setForgotMessage(null);
+                setLoginError(null);
+              }}
+            >
+              نسيت كلمة السر؟
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             style={{ marginTop: 12 }}
             onClick={() => {
               setLoginMode(loginMode === "account" ? "token" : "account");
+              setForgotMode(false);
+              setForgotMessage(null);
               setLoginError(null);
             }}
           >
