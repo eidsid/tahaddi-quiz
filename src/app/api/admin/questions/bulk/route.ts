@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { authorizeAdmin, recordAdminAction } from "@/lib/admin-guard";
 import { bulkUpsertQuestions } from "@/lib/db";
 import { invalidateQuestionsCache } from "@/lib/questions-source";
-import { verifyAdminBearerToken } from "@/lib/security";
 import { adminQuestionSchema } from "@/lib/validation";
 
 const bulkImportSchema = z.object({
@@ -10,22 +10,21 @@ const bulkImportSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  if (!verifyAdminBearerToken(request)) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
+  const auth = await authorizeAdmin(request, "questions:bulk");
+  if (auth.response) return auth.response;
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+    return NextResponse.json({ error: "invalid_json" }, { status: 400, headers: auth.headers });
   }
 
   const parsed = bulkImportSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "validation_error", issues: parsed.error.issues },
-      { status: 400 }
+      { status: 400, headers: auth.headers }
     );
   }
 
@@ -34,17 +33,25 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error: "database_unavailable",
-        message: "قاعدة البيانات غير متصلة حالياً.",
+        message: "قاعدة البيانات غير متصلة حالياً، تعذر حفظ الأسئلة.",
       },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers: auth.headers }
+    );
+  }
+  if (result === "error") {
+    return NextResponse.json(
+      { error: "database_error", message: "تعذر حفظ دفعة الأسئلة في قاعدة البيانات." },
+      { status: 500, headers: auth.headers }
     );
   }
 
-  if (result === "error") {
-    return NextResponse.json(
-      { error: "write_failed", message: "تعذر حفظ دفعة الأسئلة في قاعدة البيانات." },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
-    );
+  if (auth.actor) {
+    await recordAdminAction(request, auth.actor, {
+      action: "question.bulk_import",
+      entityType: "question",
+      entityId: "bulk",
+      details: { count },
+    });
   }
 
   invalidateQuestionsCache();
@@ -53,6 +60,6 @@ export async function POST(request: Request) {
       ok: true,
       imported: count,
     },
-    { status: 201, headers: { "Cache-Control": "no-store" } }
+    { status: 201, headers: auth.headers }
   );
 }

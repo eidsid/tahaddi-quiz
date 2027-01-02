@@ -56,6 +56,44 @@ const SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_questions_active ON questions (active, category)`,
+  `CREATE TABLE IF NOT EXISTS question_bank_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS admins (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('owner', 'admin')),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS admin_sessions (
+    id TEXT PRIMARY KEY,
+    admin_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    ip_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_sessions_token ON admin_sessions (token_hash)`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin ON admin_sessions (admin_id)`,
+  `CREATE TABLE IF NOT EXISTS audit_log (
+    id TEXT PRIMARY KEY,
+    admin_id TEXT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    entity_type TEXT,
+    entity_id TEXT,
+    details TEXT,
+    ip_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log (action, created_at DESC)`,
 ];
 
 let schemaReady: Promise<D1DatabaseLike | null> | null = null;
@@ -371,7 +409,53 @@ async function seedQuestionsIfNeeded(db: D1DatabaseLike): Promise<boolean> {
     );
   }
   console.info(JSON.stringify({ event: "questions_seeded", count: QUESTIONS.length }));
+  await bumpQuestionBankVersion(db);
   return true;
+}
+
+/**
+ * Advances the shared question bank version so every worker isolate drops its
+ * in-memory snapshot on the next request. Best effort; readers also have a
+ * safety TTL.
+ */
+async function bumpQuestionBankVersion(db: D1DatabaseLike): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO question_bank_meta (key, value, updated_at)
+         VALUES ('version', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .bind(`${Date.now()}-${crypto.randomUUID()}`, new Date().toISOString())
+      .run();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "question_bank_version_bump_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+  }
+}
+
+/** Returns the shared question bank version, "0" before the first bump, or null when D1 is unavailable. */
+export async function getQuestionBankVersion(): Promise<string | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare("SELECT value FROM question_bank_meta WHERE key = 'version'")
+      .all<{ value?: string }>();
+    return result.results?.[0]?.value ?? "0";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "question_bank_version_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
 }
 
 let questionsSeedPromise: Promise<boolean> | null = null;
@@ -450,6 +534,7 @@ export async function upsertQuestion(question: Question): Promise<SiteSettingsWr
         new Date().toISOString()
       )
       .run();
+    await bumpQuestionBankVersion(db);
     return "database";
   } catch (error) {
     console.error(
@@ -506,6 +591,7 @@ export async function bulkUpsertQuestions(
         )
       );
     }
+    await bumpQuestionBankVersion(db);
     return { result: "database", count: questions.length };
   } catch (error) {
     console.error(
@@ -519,29 +605,6 @@ export async function bulkUpsertQuestions(
   }
 }
 
-export async function deactivateQuestion(id: string): Promise<SiteSettingsWriteResult> {
-  const db = await getDatabase();
-  if (!db) return "unavailable";
-  try {
-    await db
-      .prepare("UPDATE questions SET active = 0, updated_at = ? WHERE id = ?")
-      .bind(new Date().toISOString(), id)
-      .run();
-    return "database";
-  } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: "question_deactivate_failed",
-        questionId: id,
-        message: error instanceof Error ? error.message : "unknown_error",
-      })
-    );
-    return "error";
-  }
-}
-
-export type ReportStatus = "open" | "resolved" | "dismissed";
-
 export interface AdminReportsListResult {
   reports: AdminReportRow[];
   counts: {
@@ -552,6 +615,7 @@ export interface AdminReportsListResult {
   };
 }
 
+/** Lists question reports with optional status filter plus counts per status. */
 export async function listAdminReports(
   statusFilter?: ReportStatus | "all"
 ): Promise<AdminReportsListResult | null> {
@@ -611,28 +675,54 @@ export async function listAdminReports(
   }
 }
 
+export type ReportStatus = "open" | "resolved" | "dismissed";
+
+export type ReportStatusWriteResult = SiteSettingsWriteResult | "not_found";
+
 export async function updateQuestionReportStatus(
   id: string,
   status: ReportStatus
-): Promise<{ result: SiteSettingsWriteResult; updated: boolean }> {
+): Promise<ReportStatusWriteResult> {
   const db = await getDatabase();
-  if (!db) return { result: "unavailable", updated: false };
+  if (!db) return "unavailable";
   try {
-    const res = await db
+    const result = await db
       .prepare("UPDATE question_reports SET status = ? WHERE id = ?")
       .bind(status, id)
       .run();
-    const changes = Number(res.meta?.changes ?? 0);
-    return { result: "database", updated: changes > 0 };
+    if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
+    return "database";
   } catch (error) {
     console.error(
       JSON.stringify({
-        event: "admin_report_update_failed",
+        event: "question_report_status_update_failed",
         reportId: id,
         message: error instanceof Error ? error.message : "unknown_error",
       })
     );
-    return { result: "error", updated: false };
+    return "error";
+  }
+}
+
+export async function deactivateQuestion(id: string): Promise<SiteSettingsWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare("UPDATE questions SET active = 0, updated_at = ? WHERE id = ?")
+      .bind(new Date().toISOString(), id)
+      .run();
+    await bumpQuestionBankVersion(db);
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "question_deactivate_failed",
+        questionId: id,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
   }
 }
 
@@ -644,5 +734,603 @@ export async function getDatabaseStatus(): Promise<"connected" | "unavailable"> 
     return result.results?.[0]?.ok === 1 ? "connected" : "unavailable";
   } catch {
     return "unavailable";
+  }
+}
+
+export type AdminRole = "owner" | "admin";
+
+export interface AdminRecord {
+  id: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  active: boolean;
+  passwordHash: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicAdmin {
+  id: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface AdminRow {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  active: number;
+  password_hash: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToAdmin(row: AdminRow): AdminRecord {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role === "owner" ? "owner" : "admin",
+    active: Number(row.active) === 1,
+    passwordHash: row.password_hash,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function toPublicAdmin(admin: AdminRecord): PublicAdmin {
+  return {
+    id: admin.id,
+    email: admin.email,
+    name: admin.name,
+    role: admin.role,
+    active: admin.active,
+    createdAt: admin.createdAt,
+    updatedAt: admin.updatedAt,
+  };
+}
+
+const ADMIN_COLUMNS =
+  "id, email, name, role, active, password_hash, created_at, updated_at";
+
+export type AdminWriteResult = "database" | "unavailable" | "error" | "email_exists";
+
+export async function createAdmin(input: {
+  id: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+  role: AdminRole;
+}): Promise<AdminWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    const now = new Date().toISOString();
+    await db
+      .prepare(
+        `INSERT INTO admins (id, email, name, password_hash, role, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+      )
+      .bind(input.id, input.email, input.name, input.passwordHash, input.role, now, now)
+      .run();
+    return "database";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown_error";
+    if (/unique/i.test(message)) return "email_exists";
+    console.error(JSON.stringify({ event: "admin_create_failed", message }));
+    return "error";
+  }
+}
+
+export async function findAdminByEmail(email: string): Promise<AdminRecord | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare(`SELECT ${ADMIN_COLUMNS} FROM admins WHERE email = ?`)
+      .bind(email)
+      .all<AdminRow>();
+    const row = result.results?.[0];
+    return row ? rowToAdmin(row) : null;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function findAdminById(id: string): Promise<AdminRecord | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare(`SELECT ${ADMIN_COLUMNS} FROM admins WHERE id = ?`)
+      .bind(id)
+      .all<AdminRow>();
+    const row = result.results?.[0];
+    return row ? rowToAdmin(row) : null;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function listAdmins(): Promise<PublicAdmin[] | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare(`SELECT ${ADMIN_COLUMNS} FROM admins ORDER BY created_at ASC`)
+      .all<AdminRow>();
+    return (result.results ?? []).map((row) => toPublicAdmin(rowToAdmin(row)));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admins_list_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function countActiveAdmins(): Promise<number | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare("SELECT COUNT(*) AS total FROM admins WHERE active = 1")
+      .all<{ total?: number }>();
+    return Number(result.results?.[0]?.total ?? 0);
+  } catch {
+    return null;
+  }
+}
+
+export async function countActiveOwners(): Promise<number | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const result = await db
+      .prepare("SELECT COUNT(*) AS total FROM admins WHERE active = 1 AND role = 'owner'")
+      .all<{ total?: number }>();
+    return Number(result.results?.[0]?.total ?? 0);
+  } catch {
+    return null;
+  }
+}
+
+export async function updateAdmin(
+  id: string,
+  patch: { name?: string; role?: AdminRole; active?: boolean; passwordHash?: string }
+): Promise<AdminWriteResult | "not_found"> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  if (patch.name !== undefined) {
+    sets.push("name = ?");
+    values.push(patch.name);
+  }
+  if (patch.role !== undefined) {
+    sets.push("role = ?");
+    values.push(patch.role);
+  }
+  if (patch.active !== undefined) {
+    sets.push("active = ?");
+    values.push(patch.active ? 1 : 0);
+  }
+  if (patch.passwordHash !== undefined) {
+    sets.push("password_hash = ?");
+    values.push(patch.passwordHash);
+  }
+  if (sets.length === 0) return "database";
+  sets.push("updated_at = ?");
+  values.push(new Date().toISOString());
+  values.push(id);
+  try {
+    const result = await db
+      .prepare(`UPDATE admins SET ${sets.join(", ")} WHERE id = ?`)
+      .bind(...values)
+      .run();
+    if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
+    return "database";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown_error";
+    if (/unique/i.test(message)) return "email_exists";
+    console.error(JSON.stringify({ event: "admin_update_failed", adminId: id, message }));
+    return "error";
+  }
+}
+
+export type AdminDeleteResult = "database" | "unavailable" | "error" | "not_found";
+
+export async function deleteAdmin(id: string): Promise<AdminDeleteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db.prepare("DELETE FROM admin_sessions WHERE admin_id = ?").bind(id).run();
+    const result = await db.prepare("DELETE FROM admins WHERE id = ?").bind(id).run();
+    if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_delete_failed",
+        adminId: id,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+export interface AdminSessionRecord {
+  sessionId: string;
+  adminId: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  expiresAt: string;
+}
+
+interface AdminSessionRow {
+  session_id: string;
+  admin_id: string;
+  email: string;
+  name: string;
+  role: string;
+  expires_at: string;
+}
+
+export async function createAdminSession(input: {
+  id: string;
+  adminId: string;
+  tokenHash: string;
+  expiresAt: string;
+  ipHash: string | null;
+}): Promise<AdminWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare(
+        `INSERT INTO admin_sessions (id, admin_id, token_hash, expires_at, ip_hash)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .bind(input.id, input.adminId, input.tokenHash, input.expiresAt, input.ipHash)
+      .run();
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_session_create_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+/** Returns the active admin session for a token hash, or null when missing/expired. */
+export async function findAdminSession(tokenHash: string): Promise<AdminSessionRecord | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const now = new Date().toISOString();
+    const result = await db
+      .prepare(
+        `SELECT s.id AS session_id, s.admin_id, s.expires_at, a.email, a.name, a.role
+         FROM admin_sessions s
+         INNER JOIN admins a ON a.id = s.admin_id
+         WHERE s.token_hash = ? AND s.expires_at > ? AND a.active = 1`
+      )
+      .bind(tokenHash, now)
+      .all<AdminSessionRow>();
+    const row = result.results?.[0];
+    if (!row) return null;
+    return {
+      sessionId: row.session_id,
+      adminId: row.admin_id,
+      email: row.email,
+      name: row.name,
+      role: row.role === "owner" ? "owner" : "admin",
+      expiresAt: row.expires_at,
+    };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_session_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export async function deleteAdminSession(tokenHash: string): Promise<void> {
+  const db = await getDatabase();
+  if (!db) return;
+  try {
+    await db.prepare("DELETE FROM admin_sessions WHERE token_hash = ?").bind(tokenHash).run();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_session_delete_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+  }
+}
+
+export async function deleteAdminSessionsForAdmin(adminId: string): Promise<void> {
+  const db = await getDatabase();
+  if (!db) return;
+  try {
+    await db.prepare("DELETE FROM admin_sessions WHERE admin_id = ?").bind(adminId).run();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_sessions_delete_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+  }
+}
+
+export async function deleteExpiredAdminSessions(): Promise<void> {
+  const db = await getDatabase();
+  if (!db) return;
+  try {
+    await db
+      .prepare("DELETE FROM admin_sessions WHERE expires_at <= ?")
+      .bind(new Date().toISOString())
+      .run();
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+export interface AdminSessionListItem {
+  id: string;
+  adminId: string;
+  email: string;
+  name: string;
+  role: AdminRole;
+  ipHash: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+interface AdminSessionListRow {
+  id: string;
+  admin_id: string;
+  email: string;
+  name: string;
+  role: string;
+  ip_hash: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+/** Active (unexpired) sessions of active admin accounts, newest first. */
+export async function listActiveAdminSessions(): Promise<AdminSessionListItem[] | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const now = new Date().toISOString();
+    const result = await db
+      .prepare(
+        `SELECT s.id, s.admin_id, s.ip_hash, s.created_at, s.expires_at, a.email, a.name, a.role
+         FROM admin_sessions s
+         INNER JOIN admins a ON a.id = s.admin_id
+         WHERE s.expires_at > ? AND a.active = 1
+         ORDER BY s.created_at DESC, s.id DESC
+         LIMIT 200`
+      )
+      .bind(now)
+      .all<AdminSessionListRow>();
+    return (result.results ?? []).map((row) => ({
+      id: row.id,
+      adminId: row.admin_id,
+      email: row.email,
+      name: row.name,
+      role: row.role === "owner" ? "owner" : "admin",
+      ipHash: row.ip_hash ?? null,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    }));
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_sessions_list_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export type AdminSessionDeleteResult = "database" | "unavailable" | "error" | "not_found";
+
+/** Deletes one admin session by its id, revoking its token immediately. */
+export async function deleteAdminSessionById(id: string): Promise<AdminSessionDeleteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    const result = await db.prepare("DELETE FROM admin_sessions WHERE id = ?").bind(id).run();
+    if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_session_delete_by_id_failed",
+        sessionId: id,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+export interface FailedAdminLoginRow {
+  id: string;
+  actor: string;
+  ip_hash: string | null;
+  created_at: string;
+}
+
+/** Recent failed admin login attempts, newest first. */
+export async function listFailedAdminLogins(limit: number): Promise<FailedAdminLoginRow[] | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const capped = Math.min(Math.max(limit, 1), 100);
+    const result = await db
+      .prepare(
+        `SELECT id, actor, ip_hash, created_at
+         FROM audit_log
+         WHERE action = 'admin.login_failed'
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`
+      )
+      .bind(capped)
+      .all<FailedAdminLoginRow>();
+    return result.results ?? [];
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_failed_logins_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
+export interface AuditLogInput {
+  id: string;
+  adminId: string | null;
+  actor: string;
+  action: string;
+  entityType?: string | null;
+  entityId?: string | null;
+  details?: string | null;
+  ipHash?: string | null;
+}
+
+export interface AuditLogRow {
+  id: string;
+  admin_id: string | null;
+  actor: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  details: string | null;
+  ip_hash: string | null;
+  created_at: string;
+}
+
+export async function insertAuditLog(input: AuditLogInput): Promise<AdminWriteResult> {
+  const db = await getDatabase();
+  if (!db) return "unavailable";
+  try {
+    await db
+      .prepare(
+        `INSERT INTO audit_log (id, admin_id, actor, action, entity_type, entity_id, details, ip_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        input.id,
+        input.adminId,
+        input.actor,
+        input.action,
+        input.entityType ?? null,
+        input.entityId ?? null,
+        input.details ?? null,
+        input.ipHash ?? null
+      )
+      .run();
+    return "database";
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "audit_log_insert_failed",
+        action: input.action,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return "error";
+  }
+}
+
+export interface AuditLogQuery {
+  limit: number;
+  action?: string;
+  actor?: string;
+  cursor?: { createdAt: string; id: string };
+}
+
+export interface AuditLogPage {
+  logs: AuditLogRow[];
+  hasMore: boolean;
+}
+
+export async function listAuditLogs(options: AuditLogQuery): Promise<AuditLogPage | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const limit = Math.min(Math.max(options.limit, 1), 100);
+    const conditions: string[] = [];
+    const bindings: Array<string | number> = [];
+    if (options.action) {
+      conditions.push("action = ?");
+      bindings.push(options.action);
+    }
+    if (options.actor) {
+      const escaped = options.actor.replace(/[\\%_]/g, (char) => `\\${char}`);
+      conditions.push("actor LIKE ? ESCAPE '\\'");
+      bindings.push(`%${escaped}%`);
+    }
+    if (options.cursor) {
+      conditions.push("(created_at < ? OR (created_at = ? AND id < ?))");
+      bindings.push(options.cursor.createdAt, options.cursor.createdAt, options.cursor.id);
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const statement = db
+      .prepare(
+        `SELECT id, admin_id, actor, action, entity_type, entity_id, details, ip_hash, created_at
+         FROM audit_log
+         ${where}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`
+      )
+      .bind(...bindings, limit + 1);
+    const result = await statement.all<AuditLogRow>();
+    const rows = result.results ?? [];
+    return { logs: rows.slice(0, limit), hasMore: rows.length > limit };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "audit_log_read_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
   }
 }
