@@ -26,6 +26,7 @@ const ACTION_LABELS: Record<string, string> = {
   "admin.create": "إنشاء حساب إدارة",
   "admin.update": "تعديل حساب إدارة",
   "admin.delete": "حذف حساب إدارة",
+  "admin.session_revoke": "إنهاء جلسة",
 };
 
 const PAGE_LIMIT = 50;
