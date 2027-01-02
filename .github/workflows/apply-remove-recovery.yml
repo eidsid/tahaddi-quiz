@@ -4,7 +4,7 @@ permissions:
   contents: write
 jobs:
   revert:
-    if: "!contains(github.event.head_commit.message, 'revert-recovery-workflow')"
+    if: "github.event.head_commit.message != 'revert: remove admin password recovery feature'"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,6 +12,8 @@ jobs:
           fetch-depth: 0
       - name: Revert recovery merge
         run: |
-          git -c user.name='Freebuff' -c user.email='freebuff@users.noreply.github.com' revert -m 1 --no-edit 75e3cc631fd421d5d9da16f1fd83a11dcf1d4320
-          git commit --amend --no-edit -m 'revert: remove admin password recovery codes feature (revert-recovery-workflow)'
+          git config user.name 'Freebuff'
+          git config user.email 'freebuff@users.noreply.github.com'
+          git revert -m 1 --no-edit 75e3cc631fd421d5d9da16f1fd83a11dcf1d4320
+          git commit --amend --no-edit -m 'revert: remove admin password recovery feature'
           git push
