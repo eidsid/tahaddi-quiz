@@ -8,6 +8,7 @@ import {
   Home,
   LogOut,
   Megaphone,
+  MessageSquareWarning,
   Palette,
   Save,
   ShieldAlert,
@@ -17,6 +18,7 @@ import { announceSiteSettings } from "@/components/SiteSettingsProvider";
 import { AdminAdsPanel, AdminThemesPanel } from "./AdminThemesPanel";
 import { AdminOverviewPanel, type AdminOverviewData } from "./AdminOverviewPanel";
 import { AdminQuestions } from "./AdminQuestions";
+import { AdminReportsPanel } from "./AdminReportsPanel";
 
 const TOKEN_STORAGE_KEY = "tahaddi_admin_token";
 
@@ -32,13 +34,14 @@ const DEFAULT_SETTINGS: SiteSettings = {
   },
 };
 
-type TabId = "overview" | "themes" | "ads" | "questions";
+type TabId = "overview" | "themes" | "ads" | "questions" | "reports";
 
 const TABS: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
   { id: "overview", label: "نظرة عامة", icon: <BarChart3 size={17} /> },
   { id: "themes", label: "الثيمات", icon: <Palette size={17} /> },
   { id: "ads", label: "الإعلانات", icon: <Megaphone size={17} /> },
   { id: "questions", label: "الأسئلة", icon: <HelpCircle size={17} /> },
+  { id: "reports", label: "البلاغات", icon: <MessageSquareWarning size={17} /> },
 ];
 
 function mergeSettings(raw: Partial<SiteSettings> | undefined): SiteSettings {
@@ -319,6 +322,12 @@ export function AdminApp() {
         )}
         {tab === "ads" && <AdminAdsPanel settings={draftSettings} onChange={setDraftSettings} />}
         {tab === "questions" && <AdminQuestions token={token} />}
+        {tab === "reports" && (
+          <AdminReportsPanel
+            token={token}
+            onReportUpdated={() => void fetchOverview(token)}
+          />
+        )}
       </div>
 
       {(tab === "themes" || tab === "ads") && (
