@@ -4,7 +4,6 @@ import { authorizeAdmin, recordAdminAction } from "@/lib/admin-guard";
 import {
   countActiveOwners,
   deleteAdmin,
-  deleteAdminRecoveryCode,
   deleteAdminSessionsForAdmin,
   findAdminById,
   updateAdmin,
@@ -101,9 +100,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   if (patch.password || patch.active === false) {
     await deleteAdminSessionsForAdmin(id);
-  }
-  if (patch.password) {
-    await deleteAdminRecoveryCode(id);
   }
 
   const updated = await findAdminById(id);

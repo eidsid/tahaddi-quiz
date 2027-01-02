@@ -39,12 +39,6 @@ export function AdminAccountsPanel({
 
   const [resetId, setResetId] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState("");
-  const [recovery, setRecovery] = useState<{
-    adminId: string;
-    email: string;
-    code: string;
-    expiresAt: string;
-  } | null>(null);
 
   const loadAdmins = useCallback(async () => {
     if (!token) return;
@@ -171,37 +165,6 @@ export function AdminAccountsPanel({
     }
   };
 
-  const handleGenerateRecovery = async (admin: AdminAccount) => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const res = await fetch(`/api/admin/accounts/${encodeURIComponent(admin.id)}/recovery-code`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = (await res.json().catch(() => null)) as {
-        code?: string;
-        expiresAt?: string;
-        message?: string;
-      } | null;
-      if (!res.ok || !data?.code) {
-        setMessage({ kind: "error", text: data?.message || "تعذر إنشاء كود الاسترجاع." });
-        return;
-      }
-      setRecovery({
-        adminId: admin.id,
-        email: admin.email,
-        code: data.code,
-        expiresAt: data.expiresAt || "",
-      });
-      setMessage({ kind: "ok", text: "تم إنشاء كود استرجاع جديد. أي كود قديم لنفس الحساب بقى ملغي." });
-    } catch {
-      setMessage({ kind: "error", text: "تعذر الاتصال بالخادم. جرّب مرة أخرى." });
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleResetPassword = async (id: string) => {
     if (resetPassword.length < 10) {
       setMessage({ kind: "error", text: "كلمة السر الجديدة لازم تكون 10 أحرف على الأقل." });
@@ -294,26 +257,6 @@ export function AdminAccountsPanel({
         </div>
       </form>
 
-      {recovery && (
-        <div
-          className="doc-card"
-          style={{ marginTop: 12, borderColor: "var(--warning)" }}
-          aria-label="كود الاسترجاع"
-        >
-          <h3 style={{ marginTop: 0, fontSize: "1.05rem" }}>
-            كود استرجاع لحساب <span dir="ltr">{recovery.email}</span>
-          </h3>
-          <p style={{ margin: "6px 0", fontSize: "1.3rem", fontWeight: 800, letterSpacing: 1 }} dir="ltr">
-            <code>{recovery.code}</code>
-          </p>
-          <p className="admin-note" style={{ margin: 0 }}>
-            انسخ الكود وسلّمه لصاحب الحساب. يعمل مرة واحدة فقط، وينتهي{" "}
-            {recovery.expiresAt ? formatDate(recovery.expiresAt) : "بعد 24 ساعة"}. لو ضاع، أنشئ كوداً جديداً
-            وسيُلغي القديم. صاحب الحساب يستخدمه من زر «نسيت كلمة السر؟» في صفحة دخول `/admin`.
-          </p>
-        </div>
-      )}
-
       {loading && admins.length === 0 && <p className="admin-note">جاري تحميل الحسابات...</p>}
 
       {admins.length > 0 && (
@@ -380,14 +323,6 @@ export function AdminAccountsPanel({
                           }
                         >
                           {admin.active ? "تعطيل" : "تفعيل"}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={busy || !admin.active}
-                          onClick={() => void handleGenerateRecovery(admin)}
-                        >
-                          كود استرجاع
                         </button>
                         <button
                           type="button"
