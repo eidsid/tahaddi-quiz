@@ -10,7 +10,9 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mts",
-    "validate:questions": "node --experimental-strip-types scripts/validate-questions.mts"
+    "validate:questions": "node --experimental-strip-types scripts/validate-questions.mts",
+    "check:roadmap": "node --experimental-strip-types scripts/check-roadmap.mts",
+    "roadmap:status": "node --experimental-strip-types scripts/check-roadmap.mts --status"
   },
   "dependencies": {
     "lucide-react": "^1.96.0",

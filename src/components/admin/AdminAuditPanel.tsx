@@ -18,6 +18,7 @@ const ACTION_LABELS: Record<string, string> = {
   "question.create": "إضافة سؤال",
   "question.update": "تعديل سؤال",
   "question.delete": "حذف سؤال",
+  "question.bulk_import": "استيراد أسئلة",
   "report.update": "تحديث حالة بلاغ",
   "settings.update": "تعديل الإعدادات",
   "admin.login": "تسجيل دخول",

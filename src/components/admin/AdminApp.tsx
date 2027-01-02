@@ -10,9 +10,11 @@ import {
   KeyRound,
   LogOut,
   Megaphone,
+  MessageSquareWarning,
   Palette,
   Save,
   ShieldAlert,
+  Upload,
   Users,
 } from "lucide-react";
 import type { SiteSettings } from "@/lib/site-settings";
@@ -22,6 +24,8 @@ import { AdminAdsPanel, AdminThemesPanel } from "./AdminThemesPanel";
 import { AdminAuditPanel } from "./AdminAuditPanel";
 import { AdminOverviewPanel, type AdminOverviewData } from "./AdminOverviewPanel";
 import { AdminQuestions } from "./AdminQuestions";
+import { AdminReportsPanel } from "./AdminReportsPanel";
+import { AdminBulkImportPanel } from "./AdminBulkImportPanel";
 import { AdminSessionsPanel } from "./AdminSessionsPanel";
 
 const TOKEN_STORAGE_KEY = "tahaddi_admin_token";
@@ -38,7 +42,16 @@ const DEFAULT_SETTINGS: SiteSettings = {
   },
 };
 
-type TabId = "overview" | "themes" | "ads" | "questions" | "audit" | "sessions" | "accounts";
+type TabId =
+  | "overview"
+  | "themes"
+  | "ads"
+  | "questions"
+  | "reports"
+  | "bulk"
+  | "audit"
+  | "sessions"
+  | "accounts";
 
 interface AdminActorInfo {
   email: string;
@@ -52,6 +65,8 @@ const TABS: Array<{ id: TabId; label: string; icon: React.ReactNode; ownerOnly?:
   { id: "themes", label: "الثيمات", icon: <Palette size={17} /> },
   { id: "ads", label: "الإعلانات", icon: <Megaphone size={17} /> },
   { id: "questions", label: "الأسئلة", icon: <HelpCircle size={17} /> },
+  { id: "reports", label: "البلاغات", icon: <MessageSquareWarning size={17} /> },
+  { id: "bulk", label: "استيراد أسئلة", icon: <Upload size={17} /> },
   { id: "audit", label: "سجل التغييرات", icon: <History size={17} /> },
   { id: "sessions", label: "الجلسات والدخول", icon: <KeyRound size={17} />, ownerOnly: true },
   { id: "accounts", label: "الحسابات", icon: <Users size={17} />, ownerOnly: true },
@@ -458,6 +473,10 @@ export function AdminApp() {
         )}
         {tab === "ads" && <AdminAdsPanel settings={draftSettings} onChange={setDraftSettings} />}
         {tab === "questions" && <AdminQuestions token={token} initialSearch={questionSearch} />}
+        {tab === "reports" && (
+          <AdminReportsPanel token={token} onReportUpdated={() => void fetchOverview(token)} />
+        )}
+        {tab === "bulk" && <AdminBulkImportPanel token={token} />}
         {tab === "audit" && <AdminAuditPanel token={token} />}
         {tab === "sessions" && actor?.role === "owner" && (
           <AdminSessionsPanel token={token} onSelfRevoked={handleLogout} />

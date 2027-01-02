@@ -548,6 +548,133 @@ export async function upsertQuestion(question: Question): Promise<SiteSettingsWr
   }
 }
 
+export async function bulkUpsertQuestions(
+  questions: Question[]
+): Promise<{ result: SiteSettingsWriteResult; count: number }> {
+  const db = await getDatabase();
+  if (!db) return { result: "unavailable", count: 0 };
+  if (questions.length === 0) return { result: "database", count: 0 };
+
+  const now = new Date().toISOString();
+  const UPSERT_SQL = `INSERT INTO questions
+     (id, category, difficulty, text, options, correct_index, explanation, hint, active, updated_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+   ON CONFLICT(id) DO UPDATE SET
+     category = excluded.category,
+     difficulty = excluded.difficulty,
+     text = excluded.text,
+     options = excluded.options,
+     correct_index = excluded.correct_index,
+     explanation = excluded.explanation,
+     hint = excluded.hint,
+     active = 1,
+     updated_at = excluded.updated_at`;
+
+  try {
+    for (let i = 0; i < questions.length; i += SEED_CHUNK_SIZE) {
+      const chunk = questions.slice(i, i + SEED_CHUNK_SIZE);
+      await db.batch(
+        chunk.map((q) =>
+          db
+            .prepare(UPSERT_SQL)
+            .bind(
+              q.id,
+              q.category,
+              q.difficulty,
+              q.text,
+              JSON.stringify(q.options),
+              q.correctIndex,
+              q.explanation,
+              q.hint ?? null,
+              now
+            )
+        )
+      );
+    }
+    await bumpQuestionBankVersion(db);
+    return { result: "database", count: questions.length };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "bulk_question_write_failed",
+        count: questions.length,
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return { result: "error", count: 0 };
+  }
+}
+
+export interface AdminReportsListResult {
+  reports: AdminReportRow[];
+  counts: {
+    all: number;
+    open: number;
+    resolved: number;
+    dismissed: number;
+  };
+}
+
+/** Lists question reports with optional status filter plus counts per status. */
+export async function listAdminReports(
+  statusFilter?: ReportStatus | "all"
+): Promise<AdminReportsListResult | null> {
+  const db = await getDatabase();
+  if (!db) return null;
+  try {
+    const useFilter = statusFilter && statusFilter !== "all";
+    const listStmt = useFilter
+      ? db
+          .prepare(
+            `SELECT id, question_id, reason, note, status, created_at
+             FROM question_reports
+             WHERE status = ?
+             ORDER BY created_at DESC
+             LIMIT 100`
+          )
+          .bind(statusFilter)
+      : db.prepare(
+          `SELECT id, question_id, reason, note, status, created_at
+           FROM question_reports
+           ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, created_at DESC
+           LIMIT 100`
+        );
+
+    const [rows, countsRows] = await Promise.all([
+      listStmt.all<AdminReportRow>(),
+      db
+        .prepare(
+          `SELECT
+             COUNT(*) AS total,
+             SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open,
+             SUM(CASE WHEN status = 'resolved' THEN 1 ELSE 0 END) AS resolved,
+             SUM(CASE WHEN status = 'dismissed' THEN 1 ELSE 0 END) AS dismissed
+           FROM question_reports`
+        )
+        .all<{ total?: number; open?: number; resolved?: number; dismissed?: number }>(),
+    ]);
+
+    const c = countsRows.results?.[0];
+    return {
+      reports: rows.results ?? [],
+      counts: {
+        all: Number(c?.total ?? 0),
+        open: Number(c?.open ?? 0),
+        resolved: Number(c?.resolved ?? 0),
+        dismissed: Number(c?.dismissed ?? 0),
+      },
+    };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "admin_reports_list_failed",
+        message: error instanceof Error ? error.message : "unknown_error",
+      })
+    );
+    return null;
+  }
+}
+
 export type ReportStatus = "open" | "resolved" | "dismissed";
 
 export type ReportStatusWriteResult = SiteSettingsWriteResult | "not_found";

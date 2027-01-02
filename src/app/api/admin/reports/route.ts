@@ -1,7 +1,40 @@
 import { NextResponse } from "next/server";
-import { updateQuestionReportStatus } from "@/lib/db";
+import { listAdminReports, updateQuestionReportStatus, type ReportStatus } from "@/lib/db";
 import { authorizeAdmin, recordAdminAction } from "@/lib/admin-guard";
 import { adminReportUpdateSchema } from "@/lib/validation";
+
+const VALID_FILTERS = new Set<string>(["all", "open", "resolved", "dismissed"]);
+
+export async function GET(request: Request) {
+  const auth = await authorizeAdmin(request, "reports:get");
+  if (auth.response) return auth.response;
+
+  const url = new URL(request.url);
+  const rawStatus = url.searchParams.get("status")?.trim() || "all";
+  const statusFilter: ReportStatus | "all" = VALID_FILTERS.has(rawStatus)
+    ? (rawStatus as ReportStatus | "all")
+    : "all";
+
+  const data = await listAdminReports(statusFilter);
+  if (!data) {
+    return NextResponse.json(
+      {
+        error: "database_unavailable",
+        message: "قاعدة البيانات غير متصلة حالياً، تعذر تحميل البلاغات.",
+      },
+      { status: 503, headers: auth.headers }
+    );
+  }
+
+  return NextResponse.json(
+    {
+      connected: true,
+      reports: data.reports,
+      counts: data.counts,
+    },
+    { status: 200, headers: auth.headers }
+  );
+}
 
 export async function PATCH(request: Request) {
   const auth = await authorizeAdmin(request, "reports:patch");

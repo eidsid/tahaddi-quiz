@@ -13,6 +13,66 @@ export interface RateLimitResult {
   source: "upstash" | "memory";
 }
 
+function getUpstashCredentials(): { url: string; token: string } | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+export function isRedisConfigured(): boolean {
+  return getUpstashCredentials() !== null;
+}
+
+export async function checkRedisHealth(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  mode: "upstash" | "memory_fallback";
+  latencyMs: number | null;
+  error?: string;
+}> {
+  const creds = getUpstashCredentials();
+  if (!creds) {
+    return {
+      configured: false,
+      connected: false,
+      mode: "memory_fallback",
+      latencyMs: null,
+    };
+  }
+
+  const startedAt = Date.now();
+  try {
+    const res = await fetch(`${creds.url}/ping`, {
+      headers: { Authorization: `Bearer ${creds.token}` },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return {
+        configured: true,
+        connected: false,
+        mode: "memory_fallback",
+        latencyMs: Date.now() - startedAt,
+        error: `http_${res.status}`,
+      };
+    }
+    return {
+      configured: true,
+      connected: true,
+      mode: "upstash",
+      latencyMs: Date.now() - startedAt,
+    };
+  } catch {
+    return {
+      configured: true,
+      connected: false,
+      mode: "memory_fallback",
+      latencyMs: Date.now() - startedAt,
+      error: "request_failed",
+    };
+  }
+}
+
 function pruneBuckets(now: number) {
   if (memoryBuckets.size < MAX_BUCKETS) return;
   for (const [key, bucket] of memoryBuckets) {
