@@ -16,6 +16,47 @@ import {
   DEFAULT_SITE_SETTINGS,
   sanitizeSiteSettings,
 } from "../src/lib/site-settings.ts";
+import { parseBulkQuestions } from "../src/lib/question-import.ts";
+
+test("parseBulkQuestions validates JSON and CSV rows and reports duplicates", () => {
+  const jsonInput = JSON.stringify([
+    {
+      id: "gen-bulk-1",
+      category: "general",
+      difficulty: "easy",
+      text: "ما هي أكبر قارة في العالم من حيث المساحة؟",
+      options: ["آسيا", "أفريقيا", "أوروبا", "أستراليا"],
+      correctIndex: 0,
+      explanation: "قارة آسيا هي أكبر قارات العالم مساحةً وسكاناً.",
+    },
+    {
+      id: "gen-bulk-1",
+      category: "general",
+      difficulty: "easy",
+      text: "سؤال مكرر المعرف",
+      options: ["أ", "ب", "ج", "د"],
+      correctIndex: 0,
+      explanation: "شرح كافٍ للاختبار.",
+    },
+  ]);
+
+  const jsonRes = parseBulkQuestions(jsonInput);
+  assert.equal(jsonRes.format, "json");
+  assert.equal(jsonRes.validQuestions.length, 1);
+  assert.equal(jsonRes.errors.length, 1);
+
+  const csvInput = [
+    "id,category,difficulty,text,opt1,opt2,opt3,opt4,correctIndex,explanation,hint",
+    "sci-bulk-1,science,medium,ما الرمز الكيميائي لعنصر الذهب؟,Au,Ag,Fe,Cu,0,الرمز الكيميائي للذهب هو Au المشتق من اللاتينية Aurum.,أول حرفين من اللاتينية",
+    "bad-row,science,easy,قصير,أ,أ,ج,د,0,شرح قصير",
+  ].join("\n");
+
+  const csvRes = parseBulkQuestions(csvInput);
+  assert.equal(csvRes.format, "csv");
+  assert.equal(csvRes.validQuestions.length, 1);
+  assert.equal(csvRes.validQuestions[0].hint, "أول حرفين من اللاتينية");
+  assert.equal(csvRes.errors.length, 1);
+});
 
 test("rate-limit falls back to memory safely when Upstash Redis env vars are unset", async () => {
   const prevUrl = process.env.UPSTASH_REDIS_REST_URL;

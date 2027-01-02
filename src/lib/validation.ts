@@ -66,3 +66,9 @@ export const adminQuestionSchema = z.object({
   explanation: z.string().trim().min(6).max(320),
   hint: z.string().trim().max(160).optional(),
 });
+
+export const adminReportUpdateSchema = z.object({
+  id: z.string().trim().min(4).max(80),
+  status: z.enum(["open", "resolved", "dismissed"]),
+});
+
