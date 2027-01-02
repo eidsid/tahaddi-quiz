@@ -19,14 +19,17 @@ const adConnectHosts = adsEnabled
 const adImgHosts = adsEnabled
   ? " https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com"
   : "";
+// Cloudflare Web Analytics injects its beacon at the edge, so the CSP must allow it.
+const cfInsightsScriptHosts = " https://static.cloudflareinsights.com";
+const cfInsightsConnectHosts = " https://cloudflareinsights.com";
 
 const cspDirectives = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}${adScriptHosts}`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}${adScriptHosts}${cfInsightsScriptHosts}`,
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
   `img-src 'self' data: blob:${adImgHosts}`,
-  `connect-src 'self'${adConnectHosts}`,
+  `connect-src 'self'${adConnectHosts}${cfInsightsConnectHosts}`,
   ...(adsEnabled ? [`frame-src 'self'${adFrameHosts}`] : []),
   "frame-ancestors 'none'",
   "base-uri 'self'",
