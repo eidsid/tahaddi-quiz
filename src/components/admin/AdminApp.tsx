@@ -90,12 +90,6 @@ export function AdminApp() {
   const [authState, setAuthState] = useState<"checking" | "locked" | "ready">("checking");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
-  const [recoverMode, setRecoverMode] = useState(false);
-  const [recoverEmail, setRecoverEmail] = useState("");
-  const [recoverCode, setRecoverCode] = useState("");
-  const [recoverPassword, setRecoverPassword] = useState("");
-  const [recoverBusy, setRecoverBusy] = useState(false);
-  const [recoverMessage, setRecoverMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   const [tab, setTab] = useState<TabId>("overview");
   const [questionSearch, setQuestionSearch] = useState("");
@@ -242,43 +236,6 @@ export function AdminApp() {
     }
   };
 
-  const handleRecover = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const email = recoverEmail.trim();
-    if (!email || !recoverCode.trim() || recoverPassword.length < 10) {
-      setRecoverMessage({
-        kind: "error",
-        text: "اكتب البريد وكود الاسترجاع، وكلمة سر جديدة 10 أحرف على الأقل.",
-      });
-      return;
-    }
-    setRecoverBusy(true);
-    setRecoverMessage(null);
-    try {
-      const res = await fetch("/api/admin/auth/recover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code: recoverCode.trim(), password: recoverPassword }),
-      });
-      const data = (await res.json().catch(() => null)) as { message?: string } | null;
-      if (!res.ok) {
-        setRecoverMessage({ kind: "error", text: data?.message || "تعذر استرجاع كلمة السر." });
-        return;
-      }
-      setRecoverMode(false);
-      setEmailInput(email);
-      setRecoverEmail("");
-      setRecoverCode("");
-      setRecoverPassword("");
-      setLoginError(null);
-      setRecoverMessage({ kind: "ok", text: "تم تغيير كلمة السر. ادخل بكلمة السر الجديدة." });
-    } catch {
-      setRecoverMessage({ kind: "error", text: "تعذر الاتصال بالخادم. جرّب مرة أخرى." });
-    } finally {
-      setRecoverBusy(false);
-    }
-  };
-
   const handleTokenLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = tokenInput.trim();
@@ -376,55 +333,6 @@ export function AdminApp() {
               : "ادخل برمز الإدارة القديم (ADMIN_API_TOKEN)."}
           </p>
           {loginMode === "account" ? (
-            recoverMode ? (
-            <form onSubmit={handleRecover} className="settings-group">
-              <input
-                id="admin-recover-email"
-                type="email"
-                className="form-input"
-                placeholder="بريد حساب الإدارة"
-                value={recoverEmail}
-                onChange={(e) => setRecoverEmail(e.target.value)}
-                autoComplete="username"
-                dir="ltr"
-              />
-              <input
-                id="admin-recover-code"
-                type="text"
-                className="form-input"
-                placeholder="كود الاسترجاع (مثال: ABCD-EFGH-JKMN)"
-                value={recoverCode}
-                onChange={(e) => setRecoverCode(e.target.value)}
-                autoComplete="one-time-code"
-                dir="ltr"
-              />
-              <input
-                id="admin-recover-password"
-                type="password"
-                className="form-input"
-                placeholder="كلمة السر الجديدة (10 أحرف على الأقل)"
-                value={recoverPassword}
-                onChange={(e) => setRecoverPassword(e.target.value)}
-                autoComplete="new-password"
-                dir="ltr"
-              />
-              {recoverMessage && (
-                <p
-                  style={{
-                    margin: 0,
-                    color: recoverMessage.kind === "ok" ? "var(--primary)" : "var(--danger)",
-                    fontWeight: 700,
-                    fontSize: "0.86rem",
-                  }}
-                >
-                  {recoverMessage.text}
-                </p>
-              )}
-              <button type="submit" className="btn btn-primary" disabled={recoverBusy}>
-                {recoverBusy ? "جاري التحقق..." : "تغيير كلمة السر"}
-              </button>
-            </form>
-            ) : (
             <form onSubmit={handleAccountLogin} className="settings-group">
               <input
                 id="admin-email-input"
@@ -451,16 +359,10 @@ export function AdminApp() {
                   {loginError}
                 </p>
               )}
-              {recoverMessage?.kind === "ok" && (
-                <p style={{ margin: 0, color: "var(--primary)", fontWeight: 700, fontSize: "0.86rem" }}>
-                  {recoverMessage.text}
-                </p>
-              )}
               <button type="submit" className="btn btn-primary" disabled={loginBusy || settingsLoading}>
                 {loginBusy || settingsLoading ? "جاري التحقق..." : "دخول"}
               </button>
             </form>
-            )
           ) : (
             <form onSubmit={handleTokenLogin} className="settings-group">
               <input
@@ -483,34 +385,17 @@ export function AdminApp() {
               </button>
             </form>
           )}
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-            {loginMode === "account" && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setRecoverMode(!recoverMode);
-                  setLoginError(null);
-                  setRecoverMessage(null);
-                  setRecoverEmail(emailInput);
-                }}
-              >
-                {recoverMode ? "الرجوع لتسجيل الدخول" : "نسيت كلمة السر؟"}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setLoginMode(loginMode === "account" ? "token" : "account");
-                setRecoverMode(false);
-                setLoginError(null);
-                setRecoverMessage(null);
-              }}
-            >
-              {loginMode === "account" ? "الدخول برمز الإدارة القديم" : "الدخول بحساب إدارة"}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ marginTop: 12 }}
+            onClick={() => {
+              setLoginMode(loginMode === "account" ? "token" : "account");
+              setLoginError(null);
+            }}
+          >
+            {loginMode === "account" ? "الدخول برمز الإدارة القديم" : "الدخول بحساب إدارة"}
+          </button>
           <p className="admin-note" style={{ marginTop: 14 }}>
             {loginMode === "account"
               ? "لو لسه بتستخدم الرمز الثابت ADMIN_API_TOKEN، تقدر تدخل بيه من الزر اللي فوق."
