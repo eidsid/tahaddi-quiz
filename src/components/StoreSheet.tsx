@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import { LIFELINES } from "@/lib/economy";
+import { getAdsConfig, isRewardedAdEnabled } from "@/lib/ads";
+import { AdBanner } from "@/components/AdBanner";
 import type { GameMode, LifelineId, UserProgress } from "@/lib/types";
 
 interface StoreSheetProps {
@@ -221,6 +223,13 @@ export function StoreSheet({
                   {adCountdown !== null ? `${adCountdown}ث` : "شاهد"}
                 </button>
               </div>
+            )}
+            {adsEnabled && adCountdown !== null && isRewardedAdEnabled() && (
+              <AdBanner
+                slotId={getAdsConfig().rewardedSlotId}
+                format="rectangle"
+                ariaLabel="إعلان المكافأة"
+              />
             )}
           </>
         )}

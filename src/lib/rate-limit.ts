@@ -1,3 +1,5 @@
+import { Redis } from "@upstash/redis";
+
 interface Bucket {
   count: number;
   resetAt: number;
@@ -6,11 +8,82 @@ interface Bucket {
 const memoryBuckets = new Map<string, Bucket>();
 const MAX_BUCKETS = 10_000;
 
+const globalForRedis = globalThis as unknown as {
+  __tahaddiRedis?: Redis;
+  __tahaddiRedisConfig?: string;
+};
+
 export interface RateLimitResult {
   allowed: boolean;
   remaining: number;
   resetAt: number;
   source: "upstash" | "memory";
+}
+
+function getUpstashCredentials(): { url: string; token: string } | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+export function isRedisConfigured(): boolean {
+  return getUpstashCredentials() !== null;
+}
+
+export function getUpstashClient(): Redis | null {
+  const creds = getUpstashCredentials();
+  if (!creds) return null;
+
+  const cacheKey = `${creds.url}::${creds.token}`;
+  if (globalForRedis.__tahaddiRedis && globalForRedis.__tahaddiRedisConfig === cacheKey) {
+    return globalForRedis.__tahaddiRedis;
+  }
+
+  const client = new Redis({
+    url: creds.url,
+    token: creds.token,
+  });
+  globalForRedis.__tahaddiRedis = client;
+  globalForRedis.__tahaddiRedisConfig = cacheKey;
+  return client;
+}
+
+export async function checkRedisHealth(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  mode: "upstash" | "memory_fallback";
+  latencyMs: number | null;
+  error?: string;
+}> {
+  const client = getUpstashClient();
+  if (!client) {
+    return {
+      configured: false,
+      connected: false,
+      mode: "memory_fallback",
+      latencyMs: null,
+    };
+  }
+
+  const startedAt = Date.now();
+  try {
+    await client.ping();
+    return {
+      configured: true,
+      connected: true,
+      mode: "upstash",
+      latencyMs: Date.now() - startedAt,
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      connected: false,
+      mode: "upstash",
+      latencyMs: Date.now() - startedAt,
+      error: err instanceof Error ? err.message : "redis_connection_failed",
+    };
+  }
 }
 
 function pruneBuckets(now: number) {
@@ -31,29 +104,23 @@ async function checkUpstash(
   limit: number,
   windowSeconds: number
 ): Promise<RateLimitResult | null> {
-  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (!url || !token) return null;
+  const client = getUpstashClient();
+  if (!client) return null;
 
   try {
-    const res = await fetch(`${url}/pipeline`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify([
-        ["INCR", key],
-        ["EXPIRE", key, String(windowSeconds), "NX"],
-        ["TTL", key],
-      ]),
-      cache: "no-store",
-    });
+    const pipeline = client.pipeline();
+    pipeline.incr(key);
+    pipeline.expire(key, windowSeconds, "NX");
+    pipeline.ttl(key);
 
-    if (!res.ok) return null;
-    const data = (await res.json()) as Array<{ result?: number }>;
-    const count = Number(data[0]?.result ?? 1);
-    const ttl = Math.max(1, Number(data[2]?.result ?? windowSeconds));
+    const results = await pipeline.exec<[number, 0 | 1, number]>();
+    const count = Number(results[0] ?? 1);
+    const rawTtl = Number(results[2] ?? windowSeconds);
+    const ttl = rawTtl > 0 ? rawTtl : windowSeconds;
+
+    if (rawTtl === -1) {
+      await client.expire(key, windowSeconds).catch(() => {});
+    }
 
     return {
       allowed: count <= limit,

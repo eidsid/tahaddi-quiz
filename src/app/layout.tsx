@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import Script from "next/script";
 import { SiteSettingsProvider } from "@/components/SiteSettingsProvider";
+import { getAdsConfig } from "@/lib/ads";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -49,12 +51,22 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const ads = getAdsConfig();
   return (
     <html lang="ar" dir="rtl" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body>
+        {ads.enabled && (
+          <Script
+            id="google-adsense"
+            async
+            strategy="afterInteractive"
+            crossOrigin="anonymous"
+            src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(ads.clientId)}`}
+          />
+        )}
         <div className="app-shell">
           <SiteSettingsProvider>{children}</SiteSettingsProvider>
           <footer className="site-footer">

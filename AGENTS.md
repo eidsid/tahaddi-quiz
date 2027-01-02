@@ -15,3 +15,15 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+<!-- BEGIN:tahaddi-roadmap-gate -->
+
+## Mandatory Sequential Development Gate (`TODO.md`)
+
+- **Strict Order Rule:** Every developer and AI agent working in this repository MUST follow `TODO.md` in strict sequential order (`STEP-00` -> `STEP-01` -> ... -> `STEP-12`).
+- **No Skipping:** NEVER implement, check off, or unlock `STEP-(N+1)` until ALL tasks and Definition of Done requirements in `STEP-N` are 100% completed, verified, and marked `DONE`.
+- **Before Coding:** Run `npm run roadmap:status` to inspect the single `IN_PROGRESS` step and list any missing Owner Requirements / environment keys. If required external credentials are missing, ask the project owner before proceeding past what can be safely built locally.
+- **Before Completing Work:** Run `npm run check:roadmap` (in addition to `lint`, `typecheck`, `validate:questions`, `test`, and `build`).
+
+<!-- END:tahaddi-roadmap-gate -->
+

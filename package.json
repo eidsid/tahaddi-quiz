@@ -10,9 +10,12 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mts",
-    "validate:questions": "node --experimental-strip-types scripts/validate-questions.mts"
+    "validate:questions": "node --experimental-strip-types scripts/validate-questions.mts",
+    "check:roadmap": "node --experimental-strip-types scripts/check-roadmap.mts",
+    "roadmap:status": "node --experimental-strip-types scripts/check-roadmap.mts --status"
   },
   "dependencies": {
+    "@upstash/redis": "^1.41.1",
     "lucide-react": "^1.96.0",
     "next": "16.4.6",
     "react": "19.3.1",
