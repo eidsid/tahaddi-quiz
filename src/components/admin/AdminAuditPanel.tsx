@@ -28,6 +28,9 @@ const ACTION_LABELS: Record<string, string> = {
   "admin.update": "تعديل حساب إدارة",
   "admin.delete": "حذف حساب إدارة",
   "admin.session_revoke": "إنهاء جلسة",
+  "admin.recovery_code_create": "إنشاء كود استرجاع",
+  "admin.password_recovered": "استرجاع كلمة السر بكود",
+  "admin.password_recover_failed": "محاولة استرجاع فاشلة",
 };
 
 const PAGE_LIMIT = 50;
