@@ -1,0 +1,58 @@
+name: Merge main and develop (one-off)
+
+on:
+  push:
+    branches: [merge/prep]
+
+permissions:
+  contents: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Prepare resolution script
+        run: cp scripts/apply-merge.mjs /tmp/apply-merge.mjs
+
+      - name: Merge main and develop
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main develop
+          git checkout -B merge/combined origin/main
+          git merge --allow-unrelated-histories --no-commit --no-ff origin/develop || true
+          node /tmp/apply-merge.mjs
+          git add -A
+          git commit -m "merge: combine develop with main (AdSense, Redis health, roadmap gate, reports panel, bulk import)"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify
+        env:
+          SESSION_SECRET: ci_build_only_secret_value_min_32_characters_long
+          ADMIN_API_TOKEN: ci_build_only_admin_token_value_min_24_chars
+        run: |
+          npm run check:roadmap
+          npm run lint
+          npm run typecheck
+          npm run validate:questions
+          npm test
+
+      - name: Build
+        env:
+          SESSION_SECRET: ci_build_only_secret_value_min_32_characters_long
+          ADMIN_API_TOKEN: ci_build_only_admin_token_value_min_24_chars
+        run: npm run build
+
+      - name: Push merged branch
+        run: git push origin merge/combined
