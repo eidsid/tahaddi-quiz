@@ -9,6 +9,11 @@ const SESSION_TOKEN_BYTES = 32;
 
 export const ADMIN_PASSWORD_MIN_LENGTH = 10;
 export const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+export const ADMIN_RECOVERY_CODE_TTL_MS = 24 * 60 * 60 * 1000;
+
+// No 0/O, 1/I/L so the code is easy to read and type.
+const RECOVERY_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const RECOVERY_CODE_LENGTH = 12;
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -102,6 +107,35 @@ export function generateAdminSessionToken(): string {
 export async function hashAdminSessionToken(token: string): Promise<string> {
   const subtle = getSubtle();
   const digest = await subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return bytesToBase64Url(new Uint8Array(digest));
+}
+
+/** Creates a one-time recovery code such as ABCD-EFGH-JKMN. */
+export function generateAdminRecoveryCode(): string {
+  const alphabetSize = RECOVERY_CODE_ALPHABET.length;
+  const maxUnbiased = 256 - (256 % alphabetSize);
+  let raw = "";
+  while (raw.length < RECOVERY_CODE_LENGTH) {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(RECOVERY_CODE_LENGTH));
+    for (let i = 0; i < bytes.length && raw.length < RECOVERY_CODE_LENGTH; i += 1) {
+      if (bytes[i] < maxUnbiased) raw += RECOVERY_CODE_ALPHABET[bytes[i] % alphabetSize];
+    }
+  }
+  return raw.replace(/(.{4})(?=.)/g, "$1-");
+}
+
+/** Uppercases the code and drops dashes and spaces before comparison. */
+export function normalizeAdminRecoveryCode(code: string): string {
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/** Hashes a recovery code before storing it. The raw code is never stored. */
+export async function hashAdminRecoveryCode(code: string): Promise<string> {
+  const subtle = getSubtle();
+  const digest = await subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(normalizeAdminRecoveryCode(code))
+  );
   return bytesToBase64Url(new Uint8Array(digest));
 }
 
