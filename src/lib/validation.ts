@@ -73,12 +73,6 @@ export const adminLoginSchema = z.object({
   password: z.string().min(1).max(200),
 });
 
-export const adminRecoverSchema = z.object({
-  email: adminEmailSchema,
-  code: z.string().trim().min(8).max(40),
-  password: z.string().min(10).max(200),
-});
-
 export const adminCreateSchema = z.object({
   email: adminEmailSchema,
   name: z.string().trim().min(2).max(80),

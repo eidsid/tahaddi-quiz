@@ -81,12 +81,6 @@ const SCHEMA_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_token ON admin_sessions (token_hash)`,
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_admin ON admin_sessions (admin_id)`,
-  `CREATE TABLE IF NOT EXISTS admin_recovery_codes (
-    admin_id TEXT PRIMARY KEY,
-    code_hash TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  )`,
   `CREATE TABLE IF NOT EXISTS audit_log (
     id TEXT PRIMARY KEY,
     admin_id TEXT,
@@ -971,7 +965,6 @@ export async function deleteAdmin(id: string): Promise<AdminDeleteResult> {
   if (!db) return "unavailable";
   try {
     await db.prepare("DELETE FROM admin_sessions WHERE admin_id = ?").bind(id).run();
-    await db.prepare("DELETE FROM admin_recovery_codes WHERE admin_id = ?").bind(id).run();
     const result = await db.prepare("DELETE FROM admins WHERE id = ?").bind(id).run();
     if (Number(result.meta?.changes ?? 0) === 0) return "not_found";
     return "database";
@@ -984,79 +977,6 @@ export async function deleteAdmin(id: string): Promise<AdminDeleteResult> {
       })
     );
     return "error";
-  }
-}
-
-export async function setAdminRecoveryCode(input: {
-  adminId: string;
-  codeHash: string;
-  expiresAt: string;
-}): Promise<AdminWriteResult> {
-  const db = await getDatabase();
-  if (!db) return "unavailable";
-  try {
-    await db
-      .prepare(
-        `INSERT INTO admin_recovery_codes (admin_id, code_hash, expires_at, created_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(admin_id) DO UPDATE SET
-           code_hash = excluded.code_hash,
-           expires_at = excluded.expires_at,
-           created_at = excluded.created_at`
-      )
-      .bind(input.adminId, input.codeHash, input.expiresAt, new Date().toISOString())
-      .run();
-    return "database";
-  } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: "admin_recovery_code_set_failed",
-        adminId: input.adminId,
-        message: error instanceof Error ? error.message : "unknown_error",
-      })
-    );
-    return "error";
-  }
-}
-
-export interface AdminRecoveryCodeRecord {
-  codeHash: string;
-  expiresAt: string;
-}
-
-export async function findAdminRecoveryCode(adminId: string): Promise<AdminRecoveryCodeRecord | null> {
-  const db = await getDatabase();
-  if (!db) return null;
-  try {
-    const result = await db
-      .prepare("SELECT code_hash, expires_at FROM admin_recovery_codes WHERE admin_id = ?")
-      .bind(adminId)
-      .all<{ code_hash: string; expires_at: string }>();
-    const row = result.results?.[0];
-    return row ? { codeHash: row.code_hash, expiresAt: row.expires_at } : null;
-  } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: "admin_recovery_code_read_failed",
-        message: error instanceof Error ? error.message : "unknown_error",
-      })
-    );
-    return null;
-  }
-}
-
-export async function deleteAdminRecoveryCode(adminId: string): Promise<void> {
-  const db = await getDatabase();
-  if (!db) return;
-  try {
-    await db.prepare("DELETE FROM admin_recovery_codes WHERE admin_id = ?").bind(adminId).run();
-  } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: "admin_recovery_code_delete_failed",
-        message: error instanceof Error ? error.message : "unknown_error",
-      })
-    );
   }
 }
 
