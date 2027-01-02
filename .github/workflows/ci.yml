@@ -29,6 +29,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Check sequential roadmap gate (TODO.md)
+        run: npm run check:roadmap
+
       - name: Validate question bank integrity
         run: npm run validate:questions
 

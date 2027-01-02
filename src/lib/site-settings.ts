@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { THEME_IDS, type PaletteId } from "./themes";
+import { THEME_IDS, type PaletteId } from "./themes.ts";
 
 export interface AdsSettings {
   /** Rewarded ads inside the store (watch an ad to get a free lifeline) */

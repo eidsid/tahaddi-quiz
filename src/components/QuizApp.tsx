@@ -43,6 +43,8 @@ import {
   selectRoundQuestions,
 } from "@/data/helpers";
 import { QUESTIONS } from "@/data/questions";
+import { AdBanner } from "@/components/AdBanner";
+import { isResultBannerEnabled } from "@/lib/ads";
 import { BADGES, evaluateNewBadges } from "@/lib/badges";
 import { CATEGORIES, CATEGORY_MAP } from "@/lib/categories";
 import {
@@ -1454,22 +1456,25 @@ export function QuizApp() {
             </div>
 
             {/* Child-safe, non-intrusive ad slot, controlled from the admin panel */}
-            {adsSettings.slotEnabled && (
-              <div className="safe-ad-slot" aria-label="مساحة إعلانية">
-                {adsSettings.slotUrl ? (
-                  <a
-                    href={adsSettings.slotUrl}
-                    target="_blank"
-                    rel="noopener noreferrer sponsored"
-                    className="safe-ad-link"
-                  >
-                    {adsSettings.slotText || "مساحة إعلانية"}
-                  </a>
-                ) : (
-                  <span>{adsSettings.slotText || "مساحة إعلانية"}</span>
-                )}
-              </div>
-            )}
+            {adsSettings.slotEnabled &&
+              (isResultBannerEnabled() ? (
+                <AdBanner ariaLabel="مساحة إعلانية" />
+              ) : (
+                <div className="safe-ad-slot" aria-label="مساحة إعلانية">
+                  {adsSettings.slotUrl ? (
+                    <a
+                      href={adsSettings.slotUrl}
+                      target="_blank"
+                      rel="noopener noreferrer sponsored"
+                      className="safe-ad-link"
+                    >
+                      {adsSettings.slotText || "مساحة إعلانية"}
+                    </a>
+                  ) : (
+                    <span>{adsSettings.slotText || "مساحة إعلانية"}</span>
+                  )}
+                </div>
+              ))}
           </section>
         )}
 
